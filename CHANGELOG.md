@@ -21,3 +21,4 @@
   - 26 書体の全文字の画像と、1980〜2037 年の約 18 万の日時が、置き換え前と一致することを確認。
   - `jiff` が Windows 用に持つ時刻帯のデータなどにより、`softpal-player.exe` は 19.7 MB から 20.2 MB に増加。
   - `ttf-parser` は、Linux(Wayland)でウィンドウの題名を描くために `winit` が使う分だけ残る。Windows 版と macOS 版には入らない。
+- ライセンスを MIT から Apache License 2.0 に変更し、`LICENSE` を追加。

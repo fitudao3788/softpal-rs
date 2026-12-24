@@ -82,6 +82,12 @@ Softpal ADV System(`Sv20` スクリプト / `Pal.dll`)互換エンジンの Rust
     target/release/softpal movie <file.mpg> [out.yuv]
     target/release/softpal run <dir> --lazy --ms 1500000 --step 50 --do 28350:click,144,247 --do 36000:skip --every 1130:pick,1 --every 950:enter --every 5030:skip
 
+## ライセンス
+
+Copyright 2026 fitudao3788
+
+[Apache License 2.0](LICENSE) で提供します。次の「他者の著作物」には、それぞれのライセンスが適用されます。
+
 ## 他者の著作物
 
 `crates/gpu/src/scale.wgsl` の `easu` と `rcas` は AMD FidelityFX Super Resolution 1.0(MIT ライセンス)の移植です。著作権表示とライセンス文は同ファイルにあります。
