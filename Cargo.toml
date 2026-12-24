@@ -12,3 +12,7 @@ opt-level = 1
 [profile.release]
 lto = "fat"
 codegen-units = 1
+
+# Numbers of scripts and movies wrap around like in the original, whatever the build.
+[profile.dev.package.softpal-core]
+overflow-checks = false

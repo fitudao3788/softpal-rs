@@ -52,7 +52,12 @@ impl App {
             .1
             .is_none_or(|t| t.elapsed() > Duration::from_secs(1))
         {
-            self.refresh = (view.refresh(), Some(Instant::now()))
+            let most = match self.settings.rate {
+                Rate::Screen => u32::MAX,
+                Rate::Most(n) => n,
+            };
+            let system = self.library.as_ref().and_then(|l| l.system.refresh(most));
+            self.refresh = (system.unwrap_or_else(|| view.refresh()), Some(Instant::now()))
         }
         self.settings
             .rate

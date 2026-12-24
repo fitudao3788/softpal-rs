@@ -23,6 +23,8 @@ pub(super) struct Debug {
 pub(super) struct App {
     /// The running game. Without one there is the list of games.
     pub(super) engine: Option<Engine>,
+    /// Its place in the list.
+    pub(super) game: String,
     pub(super) library: Option<Library>,
     /// The user is choosing a folder with games.
     pub(super) chosen: Option<Receiver<Option<String>>>,
@@ -113,6 +115,7 @@ impl ApplicationHandler for App {
         if let Some(a) = &mut self.audio {
             a.rest(true)
         }
+        self.keep_place();
         if let Some(engine) = &mut self.engine {
             engine.save_system()
         }

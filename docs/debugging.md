@@ -24,4 +24,5 @@
 
     target/release/softpal dis <dir> [開始:終了]          逆アセンブル(単位は 4 バイト)
     target/release/softpal run <dir> --do 5000:dump,0     指定時刻の状態を表示(番号は 0 から)
+    target/release/softpal run <dir> --do 60000:resume     その場で終了し、続きから再開したことにする
     target/release/softpal run <dir> --do 5000:poke,1,10,3  メモリを書き換える(1 ユーザー、2 システム、5 一時)

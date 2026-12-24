@@ -30,6 +30,7 @@ mod inspect;
 mod parse;
 mod persist;
 mod picture;
+mod resume;
 mod sound;
 mod sprites;
 mod state;
@@ -234,6 +235,8 @@ pub struct Engine {
     /// Seen flags of files that FILE.DAT does not list.
     extra_access: Vec<(String, u8)>,
     snapshot: Option<SaveFile>,
+    /// The memory that all saves share, as it was then.
+    snapshot_work: Vec<i32>,
     /// State at the previous choice.
     previous: Option<SaveFile>,
     /// Handler for the engine's notices to the script, and the values it has not collected yet.
@@ -390,6 +393,7 @@ impl Engine {
             system,
             extra_access,
             snapshot: None,
+            snapshot_work: vec![],
             previous: None,
             notice_proc: 0,
             notices: [0; 8],

@@ -190,7 +190,13 @@ impl Engine {
         {
             return;
         }
-        self.snapshot = Some(self.capture(3));
+        let save = self.capture(3);
+        self.keep_snapshot(save);
+    }
+
+    fn keep_snapshot(&mut self, save: SaveFile) {
+        self.snapshot = Some(save);
+        self.snapshot_work = self.state.vm.work_mem().to_vec();
     }
 
     // ---- file to state --------------------------------------------------------------------
@@ -201,11 +207,15 @@ impl Engine {
             self.read_save(slot)
         };
         let Some(f) = save else { return false };
-        self.restore(&f);
+        self.go_on_from(&f);
+        true
+    }
+
+    pub(super) fn go_on_from(&mut self, save: &SaveFile) {
+        self.restore(save);
         self.previous = None;
         self.checkpoint_at(0);
-        self.resume();
-        true
+        self.resume()
     }
 
     /// A jump to the next choice is over. The original saves this place and loads it again, so that the
@@ -224,7 +234,7 @@ impl Engine {
         }
         let f = self.capture(back);
         self.restore(&f);
-        self.snapshot = Some(f);
+        self.keep_snapshot(f);
         self.resume();
         true
     }
@@ -243,7 +253,8 @@ impl Engine {
 
     pub(super) fn checkpoint_at(&mut self, back: usize) {
         if !self.state.no_save {
-            self.snapshot = Some(self.capture(back))
+            let save = self.capture(back);
+            self.keep_snapshot(save)
         }
     }
 }

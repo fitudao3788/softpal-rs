@@ -1,7 +1,50 @@
 //! From the list of games into a game and back.
 use super::*;
 
+/// The game that was running when the system took the screen away, and the place in it.
+const STOPPED: &str = "stopped.dat";
+
 impl App {
+    /// The system may end the player at any time from now on.
+    pub(super) fn keep_place(&mut self) {
+        let (Some(engine), Some(library)) = (&self.engine, &self.library) else {
+            return;
+        };
+        let Some(place) = engine.place() else {
+            return self.forget_place();
+        };
+        let kept = [self.game.as_bytes(), b"\n", &place].concat();
+        if let Err(error) = library.folder.write(STOPPED, &kept) {
+            eprintln!("{STOPPED}: {error}")
+        }
+    }
+
+    fn forget_place(&self) {
+        if let Some(library) = &self.library {
+            let _ = library.folder.remove(STOPPED);
+        }
+    }
+
+    /// Goes on with the game that the system ended.
+    pub(crate) fn go_on(&mut self) {
+        let kept = self.library.as_ref().and_then(|l| l.folder.read(STOPPED).ok());
+        let Some(kept) = kept else { return };
+        // If this fails, the next start has to work.
+        self.forget_place();
+        let Some(end) = kept.iter().position(|b| *b == b'\n') else {
+            return;
+        };
+        self.play(&String::from_utf8_lossy(&kept[..end]));
+        let Some(engine) = &mut self.engine else { return };
+        match engine.go_to(&kept[end + 1..]) {
+            Ok(now) => self.clock = Duration::from_millis(now),
+            Err(error) => {
+                eprintln!("{error}");
+                self.say("続きから再開できませんでした")
+            }
+        }
+    }
+
     /// Starts a game of the list.
     pub(super) fn play(&mut self, place: &str) {
         let Some(library) = &self.library else { return };
@@ -11,7 +54,7 @@ impl App {
         // What paints has the size of the old game.
         self.renew |= size != (width(), height());
         match engine {
-            Ok(engine) => self.engine = Some(engine),
+            Ok(engine) => (self.engine, self.game) = (Some(engine), place.into()),
             Err(error) => return self.ui.open(Panel::Message(format!("{title}: {error}"), false)),
         }
         self.audio = audio::Audio::new();
@@ -39,6 +82,7 @@ impl App {
         if let Some(mut engine) = self.engine.take() {
             engine.save_system()
         }
+        self.forget_place();
         self.audio = None;
         self.set_caption(NAME.into());
         self.use_settings(settings);

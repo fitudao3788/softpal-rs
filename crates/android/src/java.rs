@@ -55,4 +55,10 @@ impl System for Java {
     fn folder(&self, place: &str) -> Arc<dyn Folder> {
         Arc::new(Documents::new(self.clone(), place))
     }
+    fn refresh(&self, most: u32) -> Option<u32> {
+        self.call("chooseRefreshRate", &most.to_string(), "")
+            .ok()?
+            .parse()
+            .ok()
+    }
 }

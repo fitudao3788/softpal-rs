@@ -331,6 +331,13 @@ pub fn run(game: &str, args: &[String]) -> Result<(), String> {
             }
         }
         for request in after {
+            if request == "resume" {
+                // As if the player had been stopped here.
+                let place = engine.place().ok_or("nothing to resume")?;
+                engine = Engine::new(Path::new(game), Path::new(&options.save))?;
+                println!("{t:>8} resumed after {} ms", engine.go_to(&place)?);
+                continue;
+            }
             answer(&request, &mut engine, t, &frame, &mut options)?
         }
         t += options.step;

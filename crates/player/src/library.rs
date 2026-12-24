@@ -10,6 +10,10 @@ pub trait System: Send + Sync {
     fn choose_folder(&self) -> Option<String>;
     /// The folder of a place that was chosen before.
     fn folder(&self, place: &str) -> Arc<dyn Folder>;
+    /// Asks for so many pictures a second at most. Returns how many the screen can show, if the system has to be asked.
+    fn refresh(&self, _most: u32) -> Option<u32> {
+        None
+    }
 }
 
 pub struct Entry {

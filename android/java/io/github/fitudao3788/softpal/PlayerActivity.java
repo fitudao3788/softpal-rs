@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor;
 import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.util.Log;
+import android.view.Display;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -33,6 +34,9 @@ public class PlayerActivity extends NativeActivity {
 
     /** The answer of the user, empty if no folder was chosen. */
     private final LinkedBlockingQueue<String> chosen = new LinkedBlockingQueue<>();
+
+    /** How the screen was asked to work last. */
+    private int wantedMode;
 
     @Override
     protected void onCreate(Bundle state) {
@@ -69,6 +73,38 @@ public class PlayerActivity extends NativeActivity {
                             | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
                             | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         }
+    }
+
+    /** Lets the screen show at most so many pictures a second. Returns how many it could show. */
+    @SuppressWarnings({"unused", "deprecation"})
+    String chooseRefreshRate(String most, String nothing) {
+        Display screen = getWindowManager().getDefaultDisplay();
+        Display.Mode now = screen.getMode();
+        Display.Mode wanted = now;
+        float limit = Long.parseLong(most) + 0.5f;
+        float highest = 0;
+        for (Display.Mode mode : screen.getSupportedModes()) {
+            float rate = mode.getRefreshRate();
+            if (mode.getPhysicalWidth() != now.getPhysicalWidth()
+                    || mode.getPhysicalHeight() != now.getPhysicalHeight()) {
+                continue;
+            }
+            highest = Math.max(highest, rate);
+            if (rate <= limit
+                    && (wanted.getRefreshRate() > limit || rate > wanted.getRefreshRate())) {
+                wanted = mode;
+            }
+        }
+        int id = wanted.getModeId();
+        if (id != wantedMode) {
+            wantedMode = id;
+            runOnUiThread(() -> {
+                WindowManager.LayoutParams look = getWindow().getAttributes();
+                look.preferredDisplayModeId = id;
+                getWindow().setAttributes(look);
+            });
+        }
+        return String.valueOf(Math.round(highest));
     }
 
     /** Shows the folders of the system and waits until one is chosen. */

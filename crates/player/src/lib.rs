@@ -102,6 +102,7 @@ fn run(el: EventLoop<()>, opt: Options, system: Option<Arc<dyn System>>) -> Resu
     let mut app = App {
         audio: engine.as_ref().and_then(|_| audio::Audio::new()),
         engine,
+        game: String::new(),
         library,
         chosen: None,
         caption: title.clone(),
@@ -155,6 +156,7 @@ fn run(el: EventLoop<()>, opt: Options, system: Option<Arc<dyn System>>) -> Resu
         busy: Duration::ZERO,
         worst: Duration::ZERO,
     };
+    app.go_on();
     el.run_app(&mut app).map_err(|e| e.to_string())
 }
 

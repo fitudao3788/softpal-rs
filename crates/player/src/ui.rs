@@ -105,9 +105,10 @@ impl Ui {
             ] {
                 style.text_styles.insert(k, FontId::proportional(size));
             }
-            style.spacing.button_padding = egui::vec2(12.0, 5.0);
             style.spacing.item_spacing = egui::vec2(10.0, 9.0);
-            style.spacing.interact_size.y = 28.0;
+            let (row, padding) = if MOBILE { (38.0, 9.0) } else { (28.0, 5.0) };
+            style.spacing.interact_size.y = row;
+            style.spacing.button_padding = egui::vec2(12.0, padding);
             style.spacing.window_margin = egui::Margin::symmetric(18, 14);
             style.visuals.override_text_color = Some(Color32::from_gray(235));
             style.interaction.selectable_labels = false;

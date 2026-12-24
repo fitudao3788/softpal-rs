@@ -301,7 +301,7 @@ fn outline(kind: usize) -> Option<&'static Outline> {
         .get_or_init(|| {
             let db = DB.get_or_init(|| {
                 let mut d = fontdb::Database::new();
-                d.load_system_fonts();
+                load_installed(&mut d);
                 d
             });
             let names = [
@@ -325,6 +325,20 @@ fn outline(kind: usize) -> Option<&'static Outline> {
             })
         })
         .as_ref()
+}
+#[cfg(not(target_os = "android"))]
+fn load_installed(fonts: &mut fontdb::Database) {
+    fonts.load_system_fonts()
+}
+/// Android has hundreds of fonts, and one of each kind for Japanese.
+#[cfg(target_os = "android")]
+fn load_installed(fonts: &mut fontdb::Database) {
+    const FOLDER: &str = "/system/fonts";
+    for file in ["NotoSansCJK-Regular.ttc", "NotoSerifCJK-Regular.ttc"] {
+        if fonts.load_font_file(format!("{FOLDER}/{file}")).is_err() {
+            return fonts.load_fonts_dir(FOLDER);
+        }
+    }
 }
 /// Looks for installed fonts ahead of time, which takes a moment.
 pub fn warm_up() {
