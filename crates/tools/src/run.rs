@@ -12,196 +12,16 @@ use softpal_core::{
 use softpal_gpu::{Gpu, Scaler};
 use std::{path::Path, time::Instant};
 
-/// Holds what the graphics card paints against the pixels of the processor.
-struct Compare {
-    gpu: Gpu,
-    last: Option<std::sync::Arc<Frame>>,
-    frames: u32,
-    ms: f64,
-    off: [u64; 256],
-    worst: Vec<(u32, u64, u64, String)>,
-}
-impl Compare {
-    fn new(name: Option<&str>) -> Result<Self, String> {
-        let t = Instant::now();
-        let gpu = Gpu::new(name, 0)?;
-        println!(
-            "gpu {} ({:?}) ready after {:.0} ms",
-            gpu.name(),
-            gpu.info.backend,
-            t.elapsed().as_secs_f64() * 1e3
-        );
-        Ok(Self {
-            gpu,
-            last: None,
-            frames: 0,
-            ms: 0.0,
-            off: [0; 256],
-            worst: vec![],
-        })
-    }
-    fn frame(&mut self, t: u64, f: &std::sync::Arc<Frame>, px: &[u32]) -> Result<(), String> {
-        if self.last.as_ref().is_some_and(|l| std::sync::Arc::ptr_eq(l, f)) {
-            return Ok(());
-        }
-        self.last = Some(f.clone());
-        let c = Instant::now();
-        self.gpu.draw(f).map_err(|e| format!("{t} ms: {e}"))?;
-        (self.ms, self.frames) = (self.ms + c.elapsed().as_secs_f64() * 1e3, self.frames + 1);
-        let (mut max, mut many) = (0, 0);
-        for (a, b) in self.gpu.read(None)?.iter().zip(px) {
-            let d = (0..3)
-                .map(|i| (a >> (8 * i) & 255).abs_diff(b >> (8 * i) & 255))
-                .max()
-                .unwrap();
-            self.off[d as usize] += 1;
-            max = max.max(d);
-            many += (d > 2) as u64;
-        }
-        if many > 0 {
-            let mut kinds: Vec<&str> = f
-                .layers
-                .iter()
-                .map(|l| match l {
-                    Layer::Quad(q) if q.wave.is_some() => "wave",
-                    Layer::Quad(q) if q.straight() => "quad",
-                    Layer::Quad(_) => "turned",
-                    Layer::Text { .. } => "text",
-                    Layer::Box(..) => "box",
-                    Layer::Dim(_) => "dim",
-                    Layer::Ripple(_) => "ripple",
-                    Layer::Fill(..) => "fill",
-                    Layer::Fade(..) => "fade",
-                    Layer::ClosingBox(..) => "closing box",
-                    Layer::Mosaic(..) => "mosaic",
-                    Layer::Rule(..) => "rule",
-                })
-                .collect();
-            kinds.sort();
-            kinds.dedup();
-            self.worst.push((max, many, t, kinds.join(" ")));
-        }
-        Ok(())
-    }
-    fn report(&self) {
-        let all = self.off.iter().sum::<u64>().max(1) as f64;
-        println!(
-            "gpu: {} pictures, {:.3} ms each to prepare, pixels off by 0: {:.4}%, 1: {:.4}%, 2: {:.4}%, more: {}; pictures with more: {}",
-            self.frames,
-            self.ms / self.frames.max(1) as f64,
-            self.off[0] as f64 / all * 100.0,
-            self.off[1] as f64 / all * 100.0,
-            self.off[2] as f64 / all * 100.0,
-            self.off[3..].iter().sum::<u64>(),
-            self.worst.len()
-        );
-        let mut w: Vec<_> = self.worst.iter().collect();
-        w.sort_by(|a, b| b.1.cmp(&a.1));
-        for (max, many, t, kinds) in w.iter().take(8) {
-            println!("  {t} ms: {many} pixels, up to {max}: {kinds}")
-        }
-    }
-}
+mod between;
+mod compare;
 
-/// Checks the pictures between two steps.
-#[derive(Default)]
-struct Moved {
-    steps: u32,
-    tweens: u32,
-    wrong: Vec<String>,
-    off: u64,
-    ms: f64,
-    made: u32,
-    far: Vec<((f32, i64), u64)>,
-}
-impl Moved {
-    fn step(
-        &mut self,
-        t: u64,
-        m: &mut Motion,
-        a: &std::sync::Arc<Frame>,
-        b: &std::sync::Arc<Frame>,
-        n: u32,
-        mut gpu: Option<&mut Gpu>,
-    ) -> Result<(), String> {
-        if std::sync::Arc::ptr_eq(a, b) {
-            *m = Motion::default();
-            return Ok(());
-        }
-        self.steps += 1;
-        let Some(w) = m.between(a, b) else { return Ok(()) };
-        self.tweens += 1;
-        self.far.push((w.longest(), t));
-        // No channel may leave the range of the two pictures and their surroundings when nothing moves.
-        let ends = (w.longest().0 == 0.0).then(|| (a.pixels(), b.pixels()));
-        for i in 1..=n {
-            let c = Instant::now();
-            let f = w.at(i as f32 / (n + 1) as f32);
-            (self.ms, self.made) = (self.ms + c.elapsed().as_secs_f64() * 1e3, self.made + 1);
-            let px = f.pixels();
-            if let Some(g) = &mut gpu {
-                g.draw(&f).map_err(|e| format!("{t} ms: {e}"))?;
-                let many = g
-                    .read(None)?
-                    .iter()
-                    .zip(px.iter())
-                    .filter(|(a, b)| {
-                        (0..3).any(|i| (**a >> (8 * i) & 255).abs_diff(**b >> (8 * i) & 255) > 2)
-                    })
-                    .count() as u64;
-                self.off += many;
-                if many > 500 {
-                    self.wrong
-                        .push(format!("{t} ms: {many} pixels differ from the processor's"))
-                }
-            }
-            if let Some((a, b)) = &ends {
-                let out = px
-                    .iter()
-                    .zip(a.iter().zip(b.iter()))
-                    .filter(|(p, (a, b))| {
-                        (0..3).any(|i| {
-                            let c = |v: u32| (v >> (8 * i) & 255) as i32;
-                            c(**p) < c(**a).min(c(**b)) - 6 || c(**p) > c(**a).max(c(**b)) + 6
-                        })
-                    })
-                    .count();
-                if out > 500 {
-                    self.wrong
-                        .push(format!("{t} ms: {out} pixels outside of both pictures"))
-                }
-            }
-        }
-        Ok(())
-    }
-    fn report(&mut self) {
-        println!(
-            "between: {} steps with a change, {} with movement, {:.4} ms each to make, {} pixels off on the card",
-            self.steps,
-            self.tweens,
-            self.ms / self.made.max(1) as f64,
-            self.off
-        );
-        self.far.sort_by(|a, b| b.0.0.total_cmp(&a.0.0));
-        println!(
-            "  longest ways: {}",
-            self.far
-                .iter()
-                .take(12)
-                .map(|f| format!("{:.0} px of {} at {}", f.0.0, f.0.1, f.1))
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        println!("  wrong: {}", self.wrong.len());
-        for w in self.wrong.iter().take(12) {
-            println!("  {w}")
-        }
-    }
-}
+use between::*;
+use compare::*;
 
 pub fn write_png(path: &Path, px: &[u32]) -> Result<(), String> {
     write_png_of(path, px, (width(), height()))
 }
+
 fn write_png_of(path: &Path, px: &[u32], (w, h): (u32, u32)) -> Result<(), String> {
     let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
     let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h);
@@ -217,6 +37,7 @@ fn write_png_of(path: &Path, px: &[u32], (w, h): (u32, u32)) -> Result<(), Strin
 }
 
 const SHARP: f32 = 0.8;
+
 pub fn run(game: &str, args: &[String]) -> Result<(), String> {
     let (mut ms, mut step, mut trace, mut shots, mut save) = (
         10_000u64,

@@ -1,7 +1,7 @@
 //! What lies on top of the game: questions, messages and the settings. The same on every system.
 use crate::{
     raster, scale,
-    view::{Choice, Rate, SHARP, Settings},
+    settings::{Choice, Rate, SHARP, Settings},
 };
 use egui::{
     Align2, Color32, ColorImage, ComboBox, Context, FontData, FontDefinitions, FontFamily, FontId, Key,

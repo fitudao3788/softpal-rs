@@ -1,0 +1,360 @@
+//! Paints the picture of the game onto the canvas.
+use super::*;
+
+pub(super) type Inst = [[f32; 4]; 6];
+
+/// 255 and more cover completely, as in the reference.
+pub(super) fn strength(a: u32) -> f32 {
+    ((a + (a >> 7)) as f32 / 256.0).min(1.0)
+}
+
+pub(super) fn quad(q: &Quad) -> (Pipe, Inst) {
+    let mode = if (2..=4).contains(&q.blend) {
+        q.blend as u8
+    } else {
+        0
+    };
+    let c = q.color;
+    let color = [
+        (c >> 16 & 255) as f32,
+        (c >> 8 & 255) as f32,
+        (c & 255) as f32,
+        (c >> 24) as f32,
+    ];
+    let rect = q.rect.map(|v| v as f32);
+    let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
+    if q.straight() {
+        let (x, y) = (q.x.round(), q.y.round());
+        let solid = (c == !0 && q.blend <= 1 && q.surf.opaque) as u32 as f32;
+        return (
+            Pipe::Straight(mode),
+            [
+                [x, y, x + w, y + h],
+                rect,
+                [x, y, 0.0, 0.0],
+                [0.0, 0.0, mode as f32, solid],
+                color,
+                [0.0; 4],
+            ],
+        );
+    }
+    let (sin, cos) = q.rot.sin_cos();
+    let (cx, cy) = (q.x + w / 2.0, q.y + h / 2.0);
+    let (ex, ey) = (
+        ((w / 2.0 * cos).abs() + (h / 2.0 * sin).abs()) * q.scale,
+        ((w / 2.0 * sin).abs() + (h / 2.0 * cos).abs()) * q.scale,
+    );
+    let area = [
+        (cx - ex).floor(),
+        (cy - ey).floor(),
+        (cx + ex).ceil(),
+        (cy + ey).ceil(),
+    ];
+    let wave = q.wave.map_or([0.0; 4], |v| [v[0], v[1], v[2], 1.0]);
+    (
+        Pipe::Turned(mode),
+        [
+            area,
+            rect,
+            [cx, cy, 1.0 / q.scale, 0.0],
+            [cos, sin, mode as f32, 0.0],
+            color,
+            wave,
+        ],
+    )
+}
+
+impl Gpu {
+    pub(super) fn need(&mut self, p: Pipe) {
+        self.pipes.extend(self.coming.try_iter());
+        if !self.pipes.contains_key(&p) {
+            let made = self.maker.scene(p);
+            self.pipes.insert(p, made);
+        }
+    }
+
+    /// Paints a picture. After an error the caller should go on with the processor.
+    pub fn draw(&mut self, f: &Frame) -> Result<(), String> {
+        self.check()?;
+        // A picture that was never shown still reads the buffers that are written below.
+        self.flush();
+        self.clock += 1;
+        self.tidy();
+        self.glyphs(f)?;
+        let (w, h) = (width() as f32, height() as f32);
+        let all = [0.0, 0.0, w, h];
+        let rgb = |c: u32, a: f32| [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32, a];
+        const O: [f32; 4] = [0.0; 4];
+        /// Texture of a run of quads.
+        #[derive(PartialEq)]
+        enum Tex {
+            None,
+            Atlas,
+            Held(usize),
+            Pair(usize, usize),
+        }
+        let mut list: Vec<Inst> = vec![];
+        let mut runs: Vec<(Pipe, Tex, u32)> = vec![];
+        let mut add = |p: Pipe, t: Tex, i: Inst| {
+            list.push(i);
+            match runs.last_mut() {
+                Some(r) if r.0 == p && r.1 == t && p != Pipe::Ripple => r.2 += 1,
+                _ => runs.push((p, t, 1)),
+            }
+        };
+        for l in &f.layers {
+            match l {
+                Layer::Quad(q) => {
+                    let (p, i) = quad(q);
+                    add(p, Tex::Held(self.surface(&q.surf)?), i)
+                }
+                Layer::Text {
+                    glyphs,
+                    alpha,
+                    reveal,
+                } => {
+                    let (b, c) = reveal.map_or((O, O), |r| {
+                        (
+                            [r.step as f32, 1.0, 0.0, 0.0],
+                            [r.x as f32, r.y as f32, r.width as f32, r.at as f32],
+                        )
+                    });
+                    for g in glyphs {
+                        let &(_, u, v) = self
+                            .atlas
+                            .map
+                            .get(&(Arc::as_ptr(&g.mask.0) as usize))
+                            .ok_or("文字がありません")?;
+                        let (x, y, u, v, gw, gh) = (
+                            g.x as f32,
+                            g.y as f32,
+                            u as f32,
+                            v as f32,
+                            g.mask.w as f32,
+                            g.mask.h as f32,
+                        );
+                        add(
+                            Pipe::Glyph,
+                            Tex::Atlas,
+                            [
+                                [x, y, x + gw, y + gh],
+                                [u, v, u + gw, v + gh],
+                                [x, y, 0.0, 0.0],
+                                b,
+                                rgb(g.color, *alpha as f32),
+                                c,
+                            ],
+                        );
+                    }
+                }
+                Layer::Box(r, c) => {
+                    if r[2] > r[0] && r[3] > r[1] {
+                        add(
+                            Pipe::Plain,
+                            Tex::None,
+                            [r.map(|v| v as f32), O, O, O, rgb(*c, 1.0), O],
+                        )
+                    }
+                }
+                Layer::Dim(n) => add(
+                    Pipe::Plain,
+                    Tex::None,
+                    [all, O, O, O, [0.0, 0.0, 0.0, 1.0 - 0.5f32.powi(*n as i32)], O],
+                ),
+                Layer::Fill(c, t) => add(
+                    Pipe::Plain,
+                    Tex::None,
+                    [all, O, O, O, rgb(*c, strength(256 - t.min(&256))), O],
+                ),
+                Layer::Ripple(p) => add(
+                    Pipe::Ripple,
+                    Tex::None,
+                    [all, O, [p[0], p[1], p[2], 0.0], O, O, O],
+                ),
+                Layer::Fade(from, a) => {
+                    let k = self.pixels(from)?;
+                    add(
+                        Pipe::Straight(0),
+                        Tex::Held(k),
+                        [
+                            all,
+                            all,
+                            O,
+                            [0.0, 0.0, 0.0, 1.0],
+                            [255.0, 255.0, 255.0, strength(*a) * 255.0],
+                            O,
+                        ],
+                    )
+                }
+                Layer::ClosingBox(from, size) => {
+                    // Cut from the middle, drawn with the left margin as top margin.
+                    let (sw, sh) = (width() as i32, height() as i32);
+                    let bw = (sw as f32 * size) as i32;
+                    let bh = bw * sh / sw;
+                    let (x, y) = ((sw - bw) >> 1, (sh - bh) >> 1);
+                    let bh = bh.min(sh - x);
+                    let k = self.pixels(from)?;
+                    let r = |v: [i32; 4]| v.map(|v| v as f32);
+                    if bw > 0 && bh > 0 {
+                        add(
+                            Pipe::Straight(0),
+                            Tex::Held(k),
+                            [
+                                r([x, x, x + bw, x + bh]),
+                                r([x, y, x + bw, y + bh]),
+                                r([x, x, 0, 0]),
+                                [0.0, 0.0, 0.0, 1.0],
+                                [255.0; 4],
+                                O,
+                            ],
+                        )
+                    }
+                }
+                Layer::Mosaic(from, n) => {
+                    let k = self.pixels(from)?;
+                    add(
+                        Pipe::Mosaic,
+                        Tex::Held(k),
+                        [all, O, [(*n).max(1) as f32, 0.0, 0.0, 0.0], O, O, O],
+                    )
+                }
+                Layer::Rule(from, mask, th) => {
+                    let k = (self.pixels(from)?, self.surface(mask)?);
+                    add(
+                        Pipe::Rule,
+                        Tex::Pair(k.0, k.1),
+                        [all, O, [(*th).min(255) as f32, 0.0, 0.0, 0.0], O, O, O],
+                    )
+                }
+            }
+        }
+        for r in &runs {
+            self.need(r.0)
+        }
+        let bytes: Vec<u8> = list
+            .iter()
+            .flatten()
+            .flatten()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        if !bytes.is_empty() {
+            self.instances(&bytes)?
+        }
+        let pairs: Vec<Option<BindGroup>> = runs
+            .iter()
+            .map(|r| {
+                if let Tex::Pair(a, b) = r.1 {
+                    Some(bind(
+                        &self.device,
+                        &self.layout,
+                        &self.screen,
+                        &self.held[&a].tex,
+                        &self.held[&b].tex.create_view(&Default::default()),
+                    ))
+                } else {
+                    None
+                }
+            })
+            .collect();
+
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        let (mut at, mut i, mut load) = (0, 0, LoadOp::Clear(Color::BLACK));
+        // A ripple needs what was painted so far, so it begins a new pass.
+        loop {
+            if i > 0
+                && let Some((Pipe::Ripple, ..)) = runs.get(i)
+            {
+                enc.copy_texture_to_texture(
+                    self.canvas.as_image_copy(),
+                    self.scratch.as_image_copy(),
+                    self.canvas.size(),
+                );
+            }
+            let mut pass = begin(&mut enc, &self.canvas_view, load);
+            // Nothing at all is painted without them.
+            if let Some(b) = &self.insts {
+                pass.set_vertex_buffer(0, b.slice(..))
+            }
+            let first = i;
+            while let Some((p, t, n)) = runs.get(i) {
+                if *p == Pipe::Ripple && i > first {
+                    break;
+                }
+                pass.set_pipeline(&self.pipes[p]);
+                pass.set_bind_group(
+                    0,
+                    match t {
+                        Tex::None => &self.scratch_bind,
+                        Tex::Atlas => &self.atlas.bind,
+                        Tex::Held(k) => &self.held[k].bind,
+                        Tex::Pair(..) => pairs[i].as_ref().unwrap(),
+                    },
+                    &[],
+                );
+                pass.draw(0..4, at..at + n);
+                (at, i) = (at + n, i + 1);
+            }
+            load = LoadOp::Load;
+            if i >= runs.len() {
+                break;
+            }
+        }
+        self.open = Some(enc);
+        self.check()
+    }
+
+    /// Hands over what the picture is made of.
+    pub(super) fn instances(&mut self, bytes: &[u8]) -> Result<(), String> {
+        let size = bytes.len() as u64;
+        let make = |usage, mapped_at_creation| {
+            self.device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: size.next_power_of_two().max(4096),
+                usage: BufferUsages::VERTEX | usage,
+                mapped_at_creation,
+            })
+        };
+        if self.direct {
+            // Buffers come back once the card has read them; those that became too small are dropped.
+            let b = self
+                .writable
+                .1
+                .try_iter()
+                .find(|b| b.size() >= size)
+                .unwrap_or_else(|| make(BufferUsages::MAP_WRITE, true));
+            b.slice(..size)
+                .get_mapped_range_mut()
+                .map_err(|e| e.to_string())?
+                .copy_from_slice(bytes);
+            b.unmap();
+            self.insts = Some(b);
+        } else {
+            if self.insts.as_ref().is_none_or(|b| b.size() < size) {
+                self.insts = Some(make(BufferUsages::COPY_DST, false))
+            }
+            self.queue.write_buffer(self.insts.as_ref().unwrap(), 0, bytes);
+        }
+        Ok(())
+    }
+
+    /// After the commands were handed over: the buffer they read is wanted back.
+    pub(super) fn recycle(&mut self) {
+        if !self.direct {
+            return;
+        }
+        let Some(b) = self.insts.take() else { return };
+        let back = self.writable.0.clone();
+        b.clone().slice(..).map_async(MapMode::Write, move |r| {
+            if r.is_ok() {
+                let _ = back.send(b);
+            }
+        });
+    }
+
+    pub(super) fn flush(&mut self) {
+        if let Some(e) = self.open.take() {
+            self.queue.submit([e.finish()]);
+            self.recycle()
+        }
+    }
+}
