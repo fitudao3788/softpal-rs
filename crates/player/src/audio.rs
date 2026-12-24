@@ -249,6 +249,17 @@ impl Audio {
             }
         });
     }
+    /// Silences everything while the player cannot be seen, or lets it go on.
+    pub fn rest(&mut self, on: bool) {
+        for track in self.tracks.values_mut() {
+            if on {
+                track.pause(tween(0))
+            } else {
+                track.resume(tween(0))
+            }
+        }
+        self.hold_movie(on)
+    }
     /// Stops the sound of a movie that is playing, or lets it go on, along with its picture.
     pub fn hold_movie(&mut self, on: bool) {
         let Some(m) = &mut self.movie else { return };
@@ -304,7 +315,7 @@ mod tests {
         for (n, secs) in [("LOGIN", 5.0), ("LOGOUT", 5.0), ("OPENING", 101.8)] {
             let (p, start, len) = a.locate(&format!("{n}.MPG")).unwrap();
             let b = MovieInput {
-                path: p.to_path_buf(),
+                place: p.clone(),
                 start,
                 len,
             }
@@ -326,7 +337,11 @@ mod tests {
     fn all_sounds_decode() {
         let dir = std::path::PathBuf::from(std::env::var_os("SOFTPAL_GAME").expect("SOFTPAL_GAME"));
         for (n, every) in [("bgm", 1), ("bgv", 1), ("se", 1), ("voice", 10)] {
-            let p = softpal_core::pac::Pac::open(&dir.join(format!("{n}.pac"))).unwrap();
+            let p = softpal_core::pac::Pac::open(softpal_core::storage::Location {
+                folder: std::sync::Arc::new(softpal_core::storage::Disk(dir.clone())),
+                name: format!("{n}.pac"),
+            })
+            .unwrap();
             let names: Vec<String> = p
                 .names()
                 .filter(|n| n.ends_with(".OGG"))

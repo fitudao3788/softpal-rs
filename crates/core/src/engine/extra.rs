@@ -398,7 +398,8 @@ impl Engine {
         if let Some(m) = self.ext.inis.get(&n) {
             return Some(m.clone());
         }
-        std::fs::read(self.save_dir.join(&n))
+        self.save_dir
+            .read(&n)
             .ok()
             .or_else(|| self.assets.get(&n).map(<[u8]>::to_vec))
             .map(|b| parse_ini(&b))
@@ -408,15 +409,14 @@ impl Engine {
         let Some(n) = self.ini_name(file) else {
             return false;
         };
-        let path = self.save_dir.join(&n);
-        let old = std::fs::read(&path)
+        let old = self
+            .save_dir
+            .read(&n)
             .ok()
             .or_else(|| self.assets.get(&n).map(<[u8]>::to_vec))
             .unwrap_or_default();
         let new = ini_set(&old, &self.text(section), &self.text(key), &value);
-        let ok = std::fs::create_dir_all(&self.save_dir)
-            .and_then(|()| std::fs::write(&path, &new))
-            .is_ok();
+        let ok = self.save_dir.write(&n, &new).is_ok();
         self.ext.inis.insert(n, parse_ini(&new));
         ok
     }

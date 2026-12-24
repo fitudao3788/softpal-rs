@@ -1,6 +1,7 @@
 //! What the player remembers besides the saves of the game.
+use softpal_core::storage::Folder;
 use softpal_gpu::Scaler;
-use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub const SHARP: f32 = 0.8;
 
@@ -76,9 +77,13 @@ impl Rate {
     }
 }
 
+const FILE: &str = "softpal-rs.cfg";
+
 /// What is remembered besides the saves of the game.
+#[derive(Clone)]
 pub struct Settings {
-    pub file: PathBuf,
+    /// Where they are kept.
+    folder: Arc<dyn Folder>,
     pub choice: Choice,
     pub scaler: Scaler,
     pub sharp: f32,
@@ -87,19 +92,25 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn load(dir: &Path) -> Self {
-        let mut settings = Self {
-            file: dir.join("softpal-rs.cfg"),
+    pub fn load(folder: Arc<dyn Folder>) -> Self {
+        Self {
+            folder: folder.clone(),
             choice: Choice::Auto,
             scaler: Scaler::default(),
             sharp: SHARP,
             rate: Rate::Screen,
             sync: true,
+        }
+        .of_game(folder)
+    }
+    /// The settings of the game with this folder for saves. What it does not have is taken from these.
+    pub fn of_game(&self, folder: Arc<dyn Folder>) -> Self {
+        let mut settings = Self {
+            folder,
+            ..self.clone()
         };
-        for l in std::fs::read_to_string(&settings.file)
-            .unwrap_or_default()
-            .lines()
-        {
+        let kept = settings.folder.read(FILE).unwrap_or_default();
+        for l in String::from_utf8_lossy(&kept).lines() {
             match l.split_once('=') {
                 Some(("gpu", v)) => settings.choice = Choice::parse(v),
                 Some(("scale", v)) => settings.scaler = parse_scaler(v).unwrap_or_default(),
@@ -121,20 +132,18 @@ impl Settings {
             Scaler::Bilinear => "bilinear",
             Scaler::Fsr => "fsr",
         };
-        if let Some(d) = self.file.parent() {
-            let _ = std::fs::create_dir_all(d);
-        }
-        if let Err(error) = std::fs::write(
-            &self.file,
+        if let Err(error) = self.folder.write(
+            FILE,
             format!(
                 "gpu={}\nscale={scale}\nsharp={:.0}\nfps={}\nvsync={}\n",
                 self.choice.text(),
                 self.sharp * 100.0,
                 self.rate.text(),
                 if self.sync { "on" } else { "off" }
-            ),
+            )
+            .as_bytes(),
         ) {
-            eprintln!("{}: {error}", self.file.display())
+            eprintln!("{}/{FILE}: {error}", self.folder.place())
         }
     }
 }

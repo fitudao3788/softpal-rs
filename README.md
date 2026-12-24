@@ -20,6 +20,7 @@ Softpal ADV System(`Sv20` スクリプト / `Pal.dll`)互換エンジンの Rust
 | [使い方](docs/usage.md) | 起動オプション、設定、セーブデータ、原作との違い |
 | [他のゲームを試す・デバッグ](docs/debugging.md) | 命令の検査、デバッグ用のキー、逆アセンブル |
 | [開発](docs/development.md) | クレートの構成、検証の方法 |
+| [Android 版](docs/android.md) | ビルドの方法(開発中) |
 | [変更履歴](CHANGELOG.md) | これまでの変更 |
 
 ## ライセンス

@@ -1,4 +1,8 @@
 //! What the player asks of the desktop outside of its window.
+#[cfg(not(target_os = "android"))]
+use super::*;
+#[cfg(not(target_os = "android"))]
+use softpal_core::storage::Folder;
 
 /// Shows a page in the browser.
 #[cfg(windows)]
@@ -33,16 +37,28 @@ pub(super) fn open(page: &str) {
     .spawn();
 }
 
+/// For trying out the list of games on a computer.
+#[cfg(not(target_os = "android"))]
+pub(super) struct Computer;
+#[cfg(not(target_os = "android"))]
+impl System for Computer {
+    fn choose_folder(&self) -> Option<String> {
+        Some(rfd::FileDialog::new().pick_folder()?.to_str()?.into())
+    }
+    fn folder(&self, place: &str) -> Arc<dyn Folder> {
+        Arc::new(Disk(place.into()))
+    }
+}
+
 /// What has to be said while there is no window.
 pub(super) fn error(m: &str) {
     message(m, true)
 }
 
+#[cfg_attr(any(debug_assertions, target_os = "android"), expect(unused_variables))]
 pub(super) fn message(text: &str, bad: bool) {
     eprintln!("{text}");
-    if cfg!(debug_assertions) {
-        return;
-    }
+    #[cfg(not(any(debug_assertions, target_os = "android")))]
     rfd::MessageDialog::new()
         .set_level(if bad {
             rfd::MessageLevel::Error

@@ -85,9 +85,9 @@ impl Engine {
             9 => {
                 let [n] = self.args();
                 let v = if n == -1 {
-                    (0..1000).any(|n| self.save_path(n).exists())
+                    (0..1000).any(|n| self.has_save(n))
                 } else {
-                    self.save_path(n).exists()
+                    self.has_save(n)
                 } as i32;
                 self.ret(v)
             }

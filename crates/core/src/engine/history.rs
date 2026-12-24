@@ -61,6 +61,11 @@ impl Engine {
         out
     }
 
+    /// How many of the newest entries the open list has passed.
+    pub fn history_position(&self) -> Option<usize> {
+        self.hist_view.as_ref().map(|v| v.pos)
+    }
+
     /// Entry `i` counted from the newest.
     pub(super) fn history_at(&self, i: usize) -> Option<&History> {
         self.history.get(self.history.len().checked_sub(i + 1)?)

@@ -1,0 +1,14 @@
+[package]
+name = "softpal-android"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_os = "android")'.dependencies]
+softpal-core = { path = "../core" }
+softpal-player = { path = "../player" }
+winit = { version = "0.30", features = ["android-native-activity"] }
+jni = "0.22"

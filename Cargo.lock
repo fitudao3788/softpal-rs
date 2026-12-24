@@ -2582,6 +2582,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "softpal-android"
+version = "0.1.0"
+dependencies = [
+ "jni",
+ "softpal-core",
+ "softpal-player",
+ "winit",
+]
+
+[[package]]
 name = "softpal-core"
 version = "0.1.0"
 dependencies = [
@@ -2609,6 +2619,7 @@ version = "0.1.0"
 dependencies = [
  "egui",
  "egui-winit",
+ "jiff",
  "kira",
  "rayon",
  "rfd",

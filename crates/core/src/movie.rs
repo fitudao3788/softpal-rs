@@ -2,28 +2,28 @@
 use crate::{
     mpeg::{Demux, Section, Video},
     scene::{height, width},
+    storage::Location,
 };
 use std::{
     fs::File,
-    path::PathBuf,
     sync::mpsc::{Receiver, sync_channel},
 };
 
 /// A movie file or the part of an archive that holds one.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MovieInput {
-    pub path: PathBuf,
+    pub place: Location,
     pub start: u64,
     pub len: u64,
 }
 
 impl MovieInput {
-    pub fn file(path: PathBuf) -> std::io::Result<Self> {
-        let len = path.metadata()?.len();
-        Ok(Self { path, start: 0, len })
+    pub fn file(place: Location) -> std::io::Result<Self> {
+        let len = place.open()?.metadata()?.len();
+        Ok(Self { place, start: 0, len })
     }
     pub fn open(&self) -> std::io::Result<Section<File>> {
-        Section::new(File::open(&self.path)?, self.start, self.len)
+        Section::new(self.place.open()?, self.start, self.len)
     }
     /// The MPEG audio stream, empty for silent movies.
     pub fn audio(&self) -> std::io::Result<Vec<u8>> {

@@ -4,12 +4,15 @@ use super::*;
 impl App {
     /// Shows the picture if it changed, with the debug view and messages on top.
     pub(super) fn show(&mut self) {
-        let mut shown = self.engine.frame();
-        let dark = matches!(self.ui.panel(), Some(Panel::Quit | Panel::Message(..)));
+        let mut shown = self.engine.as_mut().map_or_else(Default::default, |e| e.frame());
+        let dark = matches!(
+            self.ui.panel(),
+            Some(Panel::Quit | Panel::Leave | Panel::Message(..))
+        );
         if dark || self.debug.page.is_some() {
             let mut frame = (*shown).clone();
-            if let Some(p) = self.debug.page {
-                self.debug.lines = self.engine.draw_inspect(&mut frame, p, self.debug.top)
+            if let (Some(p), Some(engine)) = (self.debug.page, &mut self.engine) {
+                self.debug.lines = engine.draw_inspect(&mut frame, p, self.debug.top)
             }
             if dark {
                 frame.layers.push(Layer::Dim(1))

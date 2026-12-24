@@ -2,7 +2,9 @@
 use super::*;
 
 mod panels;
+mod session;
 mod smooth;
+mod touch;
 mod window;
 
 pub(super) const FRAME: Duration = Duration::from_nanos(16_666_667);
@@ -19,7 +21,11 @@ pub(super) struct Debug {
 }
 
 pub(super) struct App {
-    pub(super) engine: Engine,
+    /// The running game. Without one there is the list of games.
+    pub(super) engine: Option<Engine>,
+    pub(super) library: Option<Library>,
+    /// The user is choosing a folder with games.
+    pub(super) chosen: Option<Receiver<Option<String>>>,
     pub(super) audio: Option<audio::Audio>,
     pub(super) opt: Options,
     pub(super) title: String,
@@ -32,6 +38,7 @@ pub(super) struct App {
     pub(super) renew: bool,
     pub(super) ready: bool,
     pub(super) ui: Ui,
+    pub(super) touch: Touch,
     /// Names of the cards, and where they come from while the processor paints.
     pub(super) cards: Vec<String>,
     pub(super) listing: Option<Receiver<Vec<String>>>,
@@ -69,6 +76,8 @@ pub(super) struct App {
     /// The panel is there and the game knows.
     pub(super) resting: bool,
     pub(super) quit: bool,
+    /// The game is over.
+    pub(super) ended: bool,
     /// Steps that the game may take behind a panel.
     pub(super) nudge: u32,
     /// Whether the full screen was asked for, until the game answers.
@@ -92,6 +101,21 @@ impl ApplicationHandler for App {
             return;
         }
         self.open_window(el);
+        (self.ready, self.ticked) = (false, Instant::now());
+        if let Some(a) = &mut self.audio {
+            a.rest(false)
+        }
+    }
+    /// The system takes the window away, and maybe the whole player soon after.
+    fn suspended(&mut self, _: &ActiveEventLoop) {
+        (self.view, self.tween) = (None, None);
+        self.release_all();
+        if let Some(a) = &mut self.audio {
+            a.rest(true)
+        }
+        if let Some(engine) = &mut self.engine {
+            engine.save_system()
+        }
     }
     fn window_event(&mut self, el: &ActiveEventLoop, id: WindowId, e: WindowEvent) {
         // The last words of a window that was replaced.
@@ -139,14 +163,7 @@ impl ApplicationHandler for App {
                 }
                 _ => {}
             },
-            WindowEvent::Touch(t) => {
-                self.pointer(t.location);
-                match t.phase {
-                    TouchPhase::Started => self.press(true),
-                    TouchPhase::Moved => {}
-                    _ => self.press(false),
-                }
-            }
+            WindowEvent::Touch(t) => self.touched(t),
             WindowEvent::MouseWheel { delta, .. } => {
                 self.scroll += match delta {
                     MouseScrollDelta::LineDelta(_, y) => y as f64,
@@ -165,11 +182,19 @@ impl ApplicationHandler for App {
                     self.input.held &= !key_bit(k)
                 }
             }
+            WindowEvent::KeyboardInput { event, .. }
+                if MOBILE && event.logical_key == Key::Named(NamedKey::BrowserBack) =>
+            {
+                self.back(el)
+            }
             WindowEvent::KeyboardInput { event, .. } => self.key_pressed(event, resting),
             _ => {}
         }
     }
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.view.is_none() {
+            return el.set_control_flow(ControlFlow::Wait);
+        }
         let now = Instant::now();
         if self.renew {
             self.open_window(el)
@@ -189,7 +214,9 @@ impl ApplicationHandler for App {
         }));
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        self.engine.save_system();
+        if let Some(engine) = &mut self.engine {
+            engine.save_system()
+        }
         if self.opt.exit_after.is_some() {
             self.gaps.sort_by(f32::total_cmp);
             if let Some(n) = self.gaps.len().checked_sub(1) {
@@ -215,10 +242,10 @@ impl ApplicationHandler for App {
                 self.audio
                     .as_ref()
                     .map_or("off".into(), |a| a.active().to_string()),
-                self.engine.status()
+                self.engine.as_ref().map_or("no game".into(), |e| e.status())
             );
         }
-        if let Some(f) = &self.engine.fault
+        if let Some(f) = self.engine.as_ref().and_then(|e| e.fault.as_ref())
             && self.opt.exit_after.is_some()
         {
             eprintln!("script fault: {f}")
@@ -230,7 +257,7 @@ impl App {
     /// `resting`: the game waits while a panel is open.
     fn key_pressed(&mut self, event: KeyEvent, resting: bool) {
         if self.typing && !resting {
-            if event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) {
+            if event.logical_key == Key::Named(NamedKey::Backspace) {
                 self.input.typed.push('\u{8}')
             } else if let Some(t) = &event.text {
                 self.input.typed += t
@@ -302,6 +329,9 @@ impl App {
         let passed = started - std::mem::replace(&mut self.ticked, started);
         self.run_todo(el);
         self.settle(el);
+        if self.ended {
+            return self.leave(el);
+        }
         if self.quit
             || self
                 .opt
@@ -314,9 +344,11 @@ impl App {
             // The game stands still behind a panel, and the time does not count.
             self.rested += passed;
             // The script itself switches to the full screen, so it gets a moment in which no time passes.
-            if self.nudge > 0 {
+            if self.nudge > 0
+                && let Some(engine) = &mut self.engine
+            {
                 self.nudge -= 1;
-                self.engine.tick(
+                engine.tick(
                     self.clock.as_millis() as u64,
                     Input {
                         mouse: (-1, -1),
@@ -343,32 +375,38 @@ impl App {
             ..Default::default()
         };
         let mut input = std::mem::replace(&mut self.input, held);
+        input.ctrl |= self.touch.skipping(started);
         if !self.active {
             input = Input {
                 mouse: (-1, -1),
                 ..Default::default()
             }
         }
-        self.engine.tick(now, input);
+        let Some(engine) = &mut self.engine else { return };
+        engine.debug = self.opt.debug;
+        engine.tick(now, input);
         self.take_events(el);
         if let Some(audio) = &mut self.audio {
             audio.update()
         }
-        if let Some(f) = &self.engine.fault
+        let Some(engine) = &self.engine else { return };
+        if let Some(f) = &engine.fault
             && self.opt.exit_after.is_none()
         {
             let message = format!("スクリプトの実行を続けられません: {f}");
             eprintln!("{message}");
             self.ui.open(Panel::Message(message, true));
-        } else if self.engine.finished() {
-            return el.exit();
+        } else if engine.finished() {
+            self.ended = true;
+            return;
         }
         self.show();
         self.keep_proportions();
         if let Some(View { window: w, .. }) = &self.view {
             let hide = self
                 .engine
-                .cursor_timeout()
+                .as_ref()
+                .and_then(|e| e.cursor_timeout())
                 .is_some_and(|s| self.moved.elapsed() > s);
             w.set_cursor_visible(!hide);
         }
@@ -379,29 +417,31 @@ impl App {
 
     /// Does what the game asked for.
     pub(super) fn take_events(&mut self, el: &ActiveEventLoop) {
-        for event in std::mem::take(&mut self.engine.events) {
+        let Some(engine) = &mut self.engine else { return };
+        let events = std::mem::take(&mut engine.events);
+        for event in events {
             match event {
                 // A script that did not know the state of the window switches the wrong way, so it is told once more.
                 Event::Fullscreen(on) if self.wish.take().is_some_and(|w| w != on) => {
-                    self.engine.toggle_screen(on);
+                    if let Some(engine) = &mut self.engine {
+                        engine.toggle_screen(on)
+                    }
                     self.nudge = 3
                 }
                 Event::Fullscreen(on) => self.set_fullscreen(on || self.opt.fullscreen),
-                Event::Quit => el.exit(),
+                Event::Quit => self.ended = true,
                 Event::Resize(w, h) => {
                     if let Some(v) = &self.view {
                         let _ = v.window.request_inner_size(LogicalSize::new(w, h));
                     }
                 }
                 Event::Title(title) => {
-                    self.caption = if title.is_empty() {
+                    let caption = if title.is_empty() {
                         self.title.clone()
                     } else {
                         format!("{} - {title}", self.title)
                     };
-                    if let Some(v) = &self.view {
-                        v.window.set_title(&self.caption)
-                    }
+                    self.set_caption(caption)
                 }
                 Event::Open(page) => open(&page),
                 Event::Message(m) => {
@@ -443,8 +483,8 @@ impl App {
                     }
                 }
                 e => {
-                    if let Some(audio) = &mut self.audio {
-                        audio.handle(e, &self.engine.assets)
+                    if let (Some(audio), Some(engine)) = (&mut self.audio, &self.engine) {
+                        audio.handle(e, &engine.assets)
                     }
                 }
             }
@@ -460,6 +500,14 @@ impl App {
                 "screen" => self.toggle_screen(),
                 "smooth" => self.next_rate(),
                 "quit" => self.ask_to_quit(el),
+                "end" => self.ended = true,
+                // The game that was not played for the longest time.
+                "play" => {
+                    let library = self.library.as_ref();
+                    if let Some(place) = library.and_then(|l| l.games.last()).map(|g| g.place.clone()) {
+                        self.play(&place)
+                    }
+                }
                 "stay" => self.stay = true,
                 "settings" => self.ui.open(Panel::Settings),
                 "message" => self
@@ -504,8 +552,10 @@ impl App {
             }
             KeyCode::Period => d.step = d.paused,
             KeyCode::KeyT => {
-                self.engine.trace = !self.engine.trace;
-                eprintln!("trace {}", self.engine.trace)
+                if let Some(engine) = &mut self.engine {
+                    engine.trace = !engine.trace;
+                    eprintln!("trace {}", engine.trace)
+                }
             }
             _ => return false,
         }
@@ -513,6 +563,7 @@ impl App {
     }
 
     pub(super) fn release_all(&mut self) {
+        self.touch = Touch::default();
         self.input = Input {
             mouse: (-1, -1),
             ..Default::default()

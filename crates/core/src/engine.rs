@@ -7,12 +7,13 @@ use crate::{
     pac::{Assets, u32_at},
     render::{self, Cache, Frame, Ink, Layer, Pixels, Reveal, Shared},
     scene::*,
+    storage::{Disk, Folder, Location},
     syscalls::SYSCALLS,
     tables::{Tables, sjis},
     vm::{FrameKind, Step, Vm},
 };
 pub use inspect::PAGES;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::{
     collections::{BTreeMap, HashMap, VecDeque},
     sync::{Arc, OnceLock},
@@ -248,7 +249,7 @@ pub struct Engine {
     cache: Cache,
     pub events: Vec<Event>,
     input: Input,
-    save_dir: PathBuf,
+    save_dir: Arc<dyn Folder>,
     ini: HashMap<(String, String), String>,
     names: HashMap<(u8, u8), (usize, &'static str)>,
     pub skip: bool,
@@ -265,7 +266,7 @@ pub struct Engine {
     graphics: HashMap<String, Graphic>,
     quit: bool,
     yielded: bool,
-    dir: PathBuf,
+    dir: Arc<dyn Folder>,
     /// Movies keyed by sprite number; -1 is the full-screen one.
     movies: HashMap<i32, Movie>,
     ext: Extra,
@@ -298,14 +299,11 @@ fn choose_size(ini: &Ini) {
     let size = |a: &str, b: &str| {
         Some((setting(ini, "graphics", a, 0), setting(ini, "graphics", b, 0))).filter(|s| s.0 > 0 && s.1 > 0)
     };
-    if let Some((w, h)) =
-        size("def_bk_width", "def_bk_height").or_else(|| size("def_cg_width", "def_cg_height"))
-    {
-        set_size(w as u32, h as u32)
-    }
-    if let Some((w, h)) = forced_size() {
-        set_size(w, h)
-    }
+    let (w, h) = size("def_bk_width", "def_bk_height")
+        .or_else(|| size("def_cg_width", "def_cg_height"))
+        .map_or((1280, 720), |(w, h)| (w as u32, h as u32));
+    let (w, h) = forced_size().unwrap_or((w, h));
+    set_size(w, h)
 }
 
 /// Scripts load the fonts themselves, but text may come first. Gives back the font to begin with.
@@ -351,7 +349,14 @@ fn first_settings(ini: &Ini, mut fresh: SystemFile) -> SystemFile {
 
 impl Engine {
     pub fn new(dir: &Path, save_dir: &Path) -> Result<Self, String> {
-        let mut assets = Assets::open(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
+        Self::open(
+            Arc::new(Disk(dir.to_path_buf())),
+            Arc::new(Disk(save_dir.to_path_buf())),
+        )
+        .map_err(|error| format!("{}: {error}", dir.display()))
+    }
+    pub fn open(dir: Arc<dyn Folder>, save_dir: Arc<dyn Folder>) -> Result<Self, String> {
+        let mut assets = Assets::from_folder(&dir).map_err(|error| error.to_string())?;
         let tables = Tables::load(&assets)?;
         let ini = assets.get("SYSTEM.INI").map(parse_ini).unwrap_or_default();
         choose_size(&ini);
@@ -365,11 +370,13 @@ impl Engine {
         let nfiles = (tables.files.len() - 16) / 32;
         let ntexts = u32_at(&tables.text, 12).unwrap_or(0) as usize;
         let script = tables.code.get(1).copied().unwrap_or(0) as i32;
-        let system = std::fs::read(save_dir.join("system.dat"))
+        let system = save_dir
+            .read("system.dat")
             .ok()
             .and_then(|bytes| SystemFile::parse(&bytes, script, ntexts, nfiles))
             .unwrap_or_else(|| first_settings(&ini, SystemFile::new(script, ntexts, nfiles)));
-        let extra_access = std::fs::read(save_dir.join("access.dat"))
+        let extra_access = save_dir
+            .read("access.dat")
             .map(|b| crate::save::parse_access(&b))
             .unwrap_or_default();
         let mut state = Self::blank(vm);
@@ -395,7 +402,7 @@ impl Engine {
             cache: Cache::default(),
             events: vec![],
             input: Input::default(),
-            save_dir: save_dir.to_path_buf(),
+            save_dir,
             ini,
             names: SYSCALLS
                 .iter()
@@ -413,7 +420,7 @@ impl Engine {
             rng: 0x9e37_79b9_7f4a_7c15,
             quit: false,
             yielded: false,
-            dir: dir.to_path_buf(),
+            dir,
             movies: HashMap::new(),
             ext: Extra::default(),
             debug: false,
@@ -610,16 +617,15 @@ impl Engine {
     fn open_movie(&mut self, key: i32, name: &str, looped: bool) -> bool {
         let input = match self.assets.locate(&format!("{name}.MPG")) {
             Some((p, start, len)) => MovieInput {
-                path: p.to_path_buf(),
+                place: p.clone(),
                 start,
                 len,
             },
             // The game also ships the same movies as WMV, which is not needed.
-            None => match MovieInput::file(
-                self.dir
-                    .join("movie")
-                    .join(format!("{}.mpg", name.to_ascii_lowercase())),
-            ) {
+            None => match MovieInput::file(Location {
+                folder: self.dir.inside("movie"),
+                name: format!("{}.mpg", name.to_ascii_lowercase()),
+            }) {
                 Ok(i) => i,
                 Err(_) => return false,
             },

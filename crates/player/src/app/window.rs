@@ -70,8 +70,8 @@ impl App {
         let Some(n) = name else {
             return w.set_cursor(winit::window::CursorIcon::Default);
         };
-        let c = self
-            .engine
+        let Some(engine) = &mut self.engine else { return };
+        let c = engine
             .assets
             .find(&n, &["ANI", "CUR"])
             .and_then(|(_, d)| cursor::parse(d));
@@ -86,7 +86,7 @@ impl App {
             )
         }) {
             Some(Ok(s)) => w.set_cursor(el.create_custom_cursor(s)),
-            _ => self.engine.report(format!("pointer {n} not usable")),
+            _ => engine.report(format!("pointer {n} not usable")),
         }
     }
 
@@ -96,7 +96,10 @@ impl App {
             .as_ref()
             .is_some_and(|v| v.window.fullscreen().is_some());
         self.opt.fullscreen = false;
-        self.engine.toggle_screen(full);
+        let Some(engine) = &mut self.engine else {
+            return self.set_fullscreen(!full);
+        };
+        engine.toggle_screen(full);
         (self.nudge, self.wish) = (3, Some(!full));
     }
 
@@ -133,8 +136,8 @@ impl App {
         let m = w
             .current_monitor()
             .map_or((1920, 1080), |m| (m.size().width as i32, m.size().height as i32));
-        self.engine
-            .set_desktop(m, w.outer_position().map_or((0, 0), |p| (p.x, p.y)));
+        let Some(engine) = &mut self.engine else { return };
+        engine.set_desktop(m, w.outer_position().map_or((0, 0), |p| (p.x, p.y)));
     }
 
     pub(super) fn present(&mut self) {

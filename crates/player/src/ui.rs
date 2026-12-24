@@ -1,5 +1,7 @@
 //! What lies on top of the game: questions, messages and the settings. The same on every system.
 use crate::{
+    MOBILE,
+    library::Entry,
     raster, scale,
     settings::{Choice, Rate, SHARP, Settings},
 };
@@ -18,17 +20,26 @@ use std::{
 };
 use winit::{event::WindowEvent, window::Window};
 
+mod library;
+
+/// Fingers need larger buttons than a mouse.
+const LEAST_ZOOM: f32 = if MOBILE { 1.0 } else { 0.6 };
 const FONT: &[u8] = include_bytes!("../assets/NotoSansJP-Regular.ttf");
 
 #[derive(Clone, PartialEq)]
 pub enum Panel {
     Quit,
+    /// From the game back to the list of games.
+    Leave,
     Settings,
+    /// The games, while none is running.
+    Library,
     /// The text and whether the game cannot go on.
     Message(String, bool),
 }
 pub enum Act {
     Quit,
+    Leave,
     Close,
     Painter(Choice),
     Scaler(Scaler),
@@ -39,6 +50,11 @@ pub enum Act {
     Sync(bool),
     Screen,
     Defaults,
+    /// These come from the list of games.
+    Play(String),
+    Forget(String),
+    Add,
+    Settings,
 }
 /// What the settings show besides the settings.
 pub struct Facts {
@@ -164,7 +180,13 @@ impl Ui {
     }
 
     /// Lays everything out and paints it if it changed. Returns what the player wants.
-    pub fn update(&mut self, w: &Window, set: &Settings, facts: impl FnOnce() -> Facts) -> Vec<Act> {
+    pub fn update(
+        &mut self,
+        w: &Window,
+        set: &Settings,
+        games: &[Entry],
+        facts: impl FnOnce() -> Facts,
+    ) -> Vec<Act> {
         if self
             .toast
             .as_ref()
@@ -189,7 +211,7 @@ impl Ui {
         let centre = self.centre > 0;
         // It grows with the picture, whatever size the game itself has, and the settings (425 x 440) always fit.
         let factor = w.scale_factor() as f32;
-        let zoom = (scale::fit(size.0, size.1).3 as f32 / 720.0).clamp(0.6 * factor, 3.0 * factor);
+        let zoom = (scale::fit(size.0, size.1).3 as f32 / 720.0).clamp(LEAST_ZOOM * factor, 3.0 * factor);
         self.ctx
             .set_zoom_factor(zoom.min(size.0 as f32 / 440.0).min(size.1 as f32 / 460.0) / factor);
         let mut input = state.take_egui_input(w);
@@ -207,9 +229,16 @@ impl Ui {
         let mut out = self.ctx.run_ui(input, |ui| {
             let ctx = ui.ctx().clone();
             match &panel {
-                Some(Panel::Quit) => question(&ctx, &mut acts),
+                Some(Panel::Quit) => question(&ctx, "本当に終了しますか？", || Act::Quit, &mut acts),
+                Some(Panel::Leave) => question(
+                    &ctx,
+                    "ゲームを終了して一覧に戻りますか？",
+                    || Act::Leave,
+                    &mut acts,
+                ),
                 Some(Panel::Message(m, last)) => message(&ctx, m, *last, &mut acts),
                 Some(Panel::Settings) => settings(&ctx, set, facts.as_ref().unwrap(), centre, &mut acts),
+                Some(Panel::Library) => library::library(&ctx, games, &mut acts),
                 None => {}
             }
             if let Some(t) = &toast {
@@ -269,30 +298,30 @@ fn big(ui: &mut egui::Ui, text: &str) -> egui::Response {
     ui.add_sized(BIG, egui::Button::new(text))
 }
 
-fn question(ctx: &Context, acts: &mut Vec<Act>) {
+fn question(ctx: &Context, text: &str, agree: fn() -> Act, acts: &mut Vec<Act>) {
     let idle = ctx.memory(|m| m.focused().is_none());
     centred("終了の確認").show(ctx, |ui| {
         ui.set_width(300.0);
         ui.add_space(6.0);
-        ui.vertical_centered(|ui| ui.label("本当に終了しますか？"));
+        ui.vertical_centered(|ui| ui.label(text));
         ui.add_space(10.0);
         ui.horizontal(|ui| {
             ui.add_space((ui.available_width() - 2.0 * BIG[0] - ui.spacing().item_spacing.x) / 2.0);
-            let yes = big(ui, "はい (Y)");
+            let yes = big(ui, if MOBILE { "はい" } else { "はい (Y)" });
             if idle {
                 yes.request_focus()
             }
             if yes.clicked() {
-                acts.push(Act::Quit)
+                acts.push(agree())
             }
-            if big(ui, "いいえ (N)").clicked() {
+            if big(ui, if MOBILE { "いいえ" } else { "いいえ (N)" }).clicked() {
                 acts.push(Act::Close)
             }
         });
     });
     ctx.input(|i| {
         if i.key_pressed(Key::Y) {
-            acts.push(Act::Quit)
+            acts.push(agree())
         }
         if i.key_pressed(Key::N) || i.key_pressed(Key::Escape) {
             acts.push(Act::Close)
@@ -346,7 +375,9 @@ fn settings(ctx: &Context, set: &Settings, facts: &Facts, centre: bool, acts: &m
                         set_sharpness(ui, set, facts, acts);
                         choose_rate(ui, set, facts, acts);
                         switch_sync(ui, set, facts, acts);
-                        switch_screen(ui, facts, acts);
+                        if !MOBILE {
+                            switch_screen(ui, facts, acts)
+                        }
                     });
             });
         ui.separator();

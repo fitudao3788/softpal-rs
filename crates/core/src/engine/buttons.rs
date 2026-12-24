@@ -29,7 +29,25 @@ impl Engine {
 
     /// The button of a group under the pointer. A disabled one covers those behind it.
     pub(super) fn pointed(&self, group: usize) -> Option<i32> {
-        let (mx, my) = self.input.mouse;
+        self.button_of(group, self.input.mouse)
+    }
+
+    /// Whether there is a button at this place, and whether it can be seen.
+    /// Some appear only when the pointer comes near.
+    pub fn button_at(&self, at: (i32, i32)) -> Option<bool> {
+        let hit = |number: usize| {
+            let group = &self.state.groups[number];
+            let i = self.button_of(number, at).filter(|_| group.active)?;
+            let sprite = &self.state.sprites[&(BTN_SLOT + number as i32 * 128 + i)];
+            let alpha = (sprite.color >> 24) as f32 + sprite.act.alpha + sprite.anim_off.alpha;
+            (group.buttons[&i].flags & 3 != 0).then_some(alpha >= 128.0 || group.hover == Some(i))
+        };
+        (0..self.state.groups.len())
+            .filter_map(hit)
+            .reduce(|seen, other| seen || other)
+    }
+
+    fn button_of(&self, group: usize, (mx, my): (i32, i32)) -> Option<i32> {
         if mx < 0 || my < 0 {
             return None;
         }

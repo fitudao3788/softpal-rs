@@ -230,7 +230,9 @@ mod tests {
     #[test]
     fn settings_come_back() {
         let dir = std::env::temp_dir().join(format!("softpal-settings-{}", std::process::id()));
-        let mut s = Settings::load(&dir);
+        let folder: Arc<dyn softpal_core::storage::Folder> =
+            Arc::new(softpal_core::storage::Disk(dir.clone()));
+        let mut s = Settings::load(folder.clone());
         assert!(s.sync);
         (s.choice, s.scaler, s.sharp, s.rate, s.sync) = (
             Choice::Card("X 1".into()),
@@ -240,7 +242,7 @@ mod tests {
             false,
         );
         s.store();
-        let t = Settings::load(&dir);
+        let t = Settings::load(folder);
         let _ = std::fs::remove_dir_all(&dir);
         assert!(
             t.choice == s.choice && t.scaler == s.scaler && t.sharp == s.sharp && t.rate == s.rate && !t.sync

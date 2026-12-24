@@ -1,13 +1,11 @@
 //! Archives. `PAC ` files have a 0x804 byte header followed by 40-byte entries; older ones only start
 //! with the number of entries and keep the table at 0x3fe.
-use crate::font::{Font, Fonts};
-use memmap2::Mmap;
-use std::{
-    collections::HashMap,
-    fs::File,
-    io,
-    path::{Path, PathBuf},
+use crate::{
+    font::{Font, Fonts},
+    storage::{Disk, Folder, Location},
 };
+use memmap2::Mmap;
+use std::{collections::HashMap, io, path::Path, sync::Arc};
 
 const TABLE: usize = 0x804;
 /// Extensions of game data that may lie next to the archives.
@@ -25,7 +23,7 @@ pub fn u16_at(b: &[u8], o: usize) -> Option<u16> {
 }
 
 pub struct Pac {
-    path: std::path::PathBuf,
+    place: Location,
     map: Mmap,
     index: HashMap<String, (usize, usize)>,
 }
@@ -35,16 +33,12 @@ fn bad(m: &str) -> io::Error {
 }
 
 impl Pac {
-    pub fn open(path: &Path) -> io::Result<Self> {
-        let file = File::open(path)?;
+    pub fn open(place: Location) -> io::Result<Self> {
+        let file = place.open()?;
         // SAFETY: the archive is opened read-only and game data is not modified while running.
         let map = unsafe { Mmap::map(&file)? };
         let index = parse_index(&map)?;
-        Ok(Self {
-            path: path.to_path_buf(),
-            map,
-            index,
-        })
+        Ok(Self { place, map, index })
     }
     pub fn get(&self, name: &str) -> Option<&[u8]> {
         let &(o, s) = self.index.get(&name.to_ascii_uppercase())?;
@@ -104,44 +98,56 @@ fn old_index(bytes: &[u8], len: usize) -> Option<HashMap<String, (usize, usize)>
 pub struct Assets {
     pacs: Vec<(String, Pac)>,
     /// Files outside of archives, by upper-case name.
-    loose: HashMap<String, (PathBuf, Mmap)>,
+    loose: HashMap<String, (Location, Mmap)>,
     pub fonts: Fonts,
 }
 
 impl Assets {
     pub fn open(dir: &Path) -> io::Result<Self> {
+        Self::from_folder(&(Arc::new(Disk(dir.to_path_buf())) as _))
+    }
+    pub fn from_folder(game: &Arc<dyn Folder>) -> io::Result<Self> {
         let mut pacs = Vec::new();
-        for entry in std::fs::read_dir(dir)? {
-            let p = entry?.path();
-            if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pac")) {
-                let stem = p.file_stem().unwrap().to_string_lossy().to_ascii_lowercase();
-                pacs.push((stem, Pac::open(&p)?));
+        let items = game.items()?;
+        for item in &items {
+            if let Some((stem, "pac")) = item.name.to_ascii_lowercase().rsplit_once('.') {
+                let place = Location {
+                    folder: game.clone(),
+                    name: item.name.clone(),
+                };
+                pacs.push((stem.to_string(), Pac::open(place)?));
             }
         }
         pacs.sort_by(|a, b| a.0.cmp(&b.0));
         let mut loose = HashMap::new();
-        for d in [dir.to_path_buf(), dir.join("data")] {
-            for path in std::fs::read_dir(d)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| e.path())
-            {
-                if !path
-                    .extension()
-                    .is_some_and(|x| LOOSE.iter().any(|l| x.eq_ignore_ascii_case(l)))
-                {
+        let data = game.inside("data");
+        let more = if items
+            .iter()
+            .any(|i| i.is_folder && i.name.eq_ignore_ascii_case("data"))
+        {
+            data.items().unwrap_or_default()
+        } else {
+            vec![]
+        };
+        for (folder, items) in [(game, items), (&data, more)] {
+            for item in items {
+                let Some((_, extension)) = item.name.rsplit_once('.') else {
+                    continue;
+                };
+                if item.is_folder || !LOOSE.iter().any(|l| extension.eq_ignore_ascii_case(l)) {
                     continue;
                 }
-                let file = File::open(&path)?;
+                let place = Location {
+                    folder: folder.clone(),
+                    name: item.name,
+                };
+                let file = place.open()?;
                 if file.metadata()?.len() == 0 {
                     continue;
                 }
                 // SAFETY: as for archives, the game folder is not modified while the program runs.
                 let m = unsafe { Mmap::map(&file)? };
-                loose
-                    .entry(path.file_name().unwrap().to_string_lossy().to_uppercase())
-                    .or_insert((path, m));
+                loose.entry(place.name.to_uppercase()).or_insert((place, m));
             }
         }
         if pacs.is_empty() && !loose.contains_key("SCRIPT.SRC") {
@@ -180,12 +186,12 @@ impl Assets {
         self.fonts.get(self, kind)
     }
     /// Archive, offset and size of an entry, for readers that stream it.
-    pub fn locate(&self, name: &str) -> Option<(&Path, u64, u64)> {
+    pub fn locate(&self, name: &str) -> Option<(&Location, u64, u64)> {
         let name = name.to_ascii_uppercase();
         self.pacs
             .iter()
-            .find_map(|(_, p)| p.index.get(&name).map(|(o, s)| (&*p.path, *o as u64, *s as u64)))
-            .or_else(|| self.loose.get(&name).map(|(p, m)| (&**p, 0, m.len() as u64)))
+            .find_map(|(_, p)| p.index.get(&name).map(|(o, s)| (&p.place, *o as u64, *s as u64)))
+            .or_else(|| self.loose.get(&name).map(|(p, m)| (p, 0, m.len() as u64)))
     }
     pub fn archives(&self) -> impl Iterator<Item = (&str, &Pac)> {
         self.pacs.iter().map(|(n, p)| (n.as_str(), p))

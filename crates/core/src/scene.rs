@@ -1,7 +1,7 @@
 //! Retained scene: pixels are resolved lazily by the renderer.
 use crate::anim::{Anim, Offset};
 
-/// Size of the screen the game was made for. One process runs one game, so this is set once at the start.
+/// Size of the screen the game was made for. One process runs one game at a time, which sets this at its start.
 static SIZE: [std::sync::atomic::AtomicU32; 2] = [
     std::sync::atomic::AtomicU32::new(1280),
     std::sync::atomic::AtomicU32::new(720),

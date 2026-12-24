@@ -5,9 +5,10 @@ use softpal_core::{
     pac::Assets,
     pgd,
     scene::{height, width},
+    storage::{Disk, Location},
     tables::Tables,
 };
-use std::{path::Path, time::Instant};
+use std::{path::Path, sync::Arc, time::Instant};
 
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
@@ -97,7 +98,14 @@ fn png_out(dir: &Path, name: &str, out: &Path) -> R {
 /// Decodes a movie as fast as possible and optionally writes raw 4:2:0 pictures.
 fn movie(path: &Path, out: Option<&String>) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::Write;
-    let input = softpal_core::movie::MovieInput::file(path.to_path_buf())?;
+    let input = softpal_core::movie::MovieInput::file(Location {
+        folder: Arc::new(Disk(path.parent().unwrap_or(Path::new("")).to_path_buf())),
+        name: path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned(),
+    })?;
     let mut video = softpal_core::mpeg::Video::new(input.open()?);
     let mut sink = out
         .map(std::fs::File::create)

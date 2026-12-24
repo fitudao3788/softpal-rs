@@ -11,6 +11,7 @@ pub mod pgd;
 pub mod render;
 pub mod save;
 pub mod scene;
+pub mod storage;
 pub mod syscalls;
 pub mod tables;
 pub mod tween;

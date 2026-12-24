@@ -75,31 +75,31 @@ fn sjis_bytes(s: &str) -> Vec<u8> {
 const PAGE_TEXT: usize = 36;
 
 impl Engine {
-    pub(super) fn save_path(&self, slot: i32) -> PathBuf {
-        self.save_dir.join(if slot == CONTINUE {
+    fn save_name(slot: i32) -> String {
+        if slot == CONTINUE {
             "continue.dat".into()
         } else {
             format!("save{slot:03}.dat")
-        })
+        }
+    }
+    pub(super) fn has_save(&self, slot: i32) -> bool {
+        self.save_dir.exists(&Self::save_name(slot))
     }
 
-    fn write(&self, target: &Path, bytes: &[u8]) -> bool {
-        let path = target.with_extension("tmp");
-        let written = std::fs::create_dir_all(&self.save_dir)
-            .and_then(|()| std::fs::write(&path, bytes))
-            .and_then(|()| std::fs::rename(&path, target));
+    fn write(&self, name: &str, bytes: &[u8]) -> bool {
+        let written = self.save_dir.write(name, bytes);
         if let Err(error) = &written {
-            eprintln!("cannot write {}: {error}", target.display())
+            eprintln!("cannot write {}/{name}: {error}", self.save_dir.place())
         }
         written.is_ok()
     }
 
     pub fn save_system(&mut self) {
         self.system.work.copy_from_slice(self.state.vm.work_mem());
-        self.write(&self.save_dir.join("system.dat"), &self.system.to_bytes());
+        self.write("system.dat", &self.system.to_bytes());
         if !self.extra_access.is_empty() {
             let b = save::write_access(self.extra_access.iter().map(|(n, f)| (&n[..], *f)));
-            self.write(&self.save_dir.join("access.dat"), &b);
+            self.write("access.dat", &b);
         }
     }
 
@@ -110,23 +110,24 @@ impl Engine {
         put_str(&mut f.text, fit(&self.state.save_text, 511));
         f.thumb = self.thumb.clone().unwrap_or_else(|| self.thumbnail());
         f.size = [self.state.thumb.0, self.state.thumb.1];
-        self.write(&self.save_path(slot), &f.to_bytes())
+        self.write(&Self::save_name(slot), &f.to_bytes())
     }
 
     pub(super) fn read_save(&self, slot: i32) -> Option<SaveFile> {
-        SaveFile::parse(&std::fs::read(self.save_path(slot)).ok()?)
+        SaveFile::parse(&self.save_dir.read(&Self::save_name(slot)).ok()?)
     }
 
     /// When a save was written, in local time.
     pub(super) fn save_time(&self, slot: i32) -> Option<jiff::ZonedDateTime> {
-        let written = std::fs::metadata(self.save_path(slot)).ok()?.modified().ok()?;
+        let written = self.save_dir.modified(&Self::save_name(slot)).ok()?;
         jiff::ZonedDateTime::try_from(written).ok()
     }
 
     pub(super) fn is_locked(&self, slot: i32) -> bool {
         use std::io::Read;
         let mut b = [0; 4];
-        std::fs::File::open(self.save_path(slot))
+        self.save_dir
+            .open(&Self::save_name(slot))
             .and_then(|mut f| f.read_exact(&mut b))
             .is_ok()
             && b != [0; 4]
@@ -135,9 +136,9 @@ impl Engine {
     /// The lock is the first word of the file; the date shown in the list must not change.
     pub(super) fn set_locked(&self, slot: i32, on: i32) {
         use std::io::Write;
-        let written = std::fs::OpenOptions::new()
-            .write(true)
-            .open(self.save_path(slot))
+        let written = self
+            .save_dir
+            .open_to_change(&Self::save_name(slot))
             .and_then(|mut f| {
                 let t = f.metadata()?.modified()?;
                 f.write_all(&on.to_le_bytes())?;
@@ -152,37 +153,31 @@ impl Engine {
         if self.system.config[NEWEST] == slot {
             self.system.config[NEWEST] = -1
         }
-        std::fs::remove_file(self.save_path(slot)).is_ok()
+        self.save_dir.remove(&Self::save_name(slot)).is_ok()
     }
 
     /// Exchanges two slots; a missing one simply moves.
     pub(super) fn swap_saves(&mut self, a: i32, b: i32) -> bool {
-        let (pa, pb, tmp) = (
-            self.save_path(a),
-            self.save_path(b),
-            self.save_dir.join("save_tmp.dat"),
-        );
+        let (name_a, name_b, tmp) = (Self::save_name(a), Self::save_name(b), "save_tmp.dat");
         let newest = &mut self.system.config[NEWEST];
         if *newest == a {
             *newest = b
         } else if *newest == b {
             *newest = a
         }
-        let had = pb.exists();
-        if had && std::fs::rename(&pb, &tmp).is_err() {
+        let had = self.has_save(b);
+        if had && self.save_dir.rename(&name_b, tmp).is_err() {
             return false;
         }
-        let ok = !pa.exists() || std::fs::rename(&pa, &pb).is_ok();
-        ok && (!had || std::fs::rename(&tmp, &pa).is_ok())
+        let ok = !self.has_save(a) || self.save_dir.rename(&name_a, &name_b).is_ok();
+        ok && (!had || self.save_dir.rename(tmp, &name_a).is_ok())
     }
 
     pub(super) fn copy_save(&mut self, from: i32, to: i32) -> bool {
-        let (a, b) = (self.save_path(from), self.save_path(to));
-        let time = std::fs::metadata(&a)
-            .and_then(|m| m.modified())
-            .unwrap_or(SystemTime::now());
-        let ok = std::fs::read(&a).is_ok_and(|d| self.write(&b, &d));
-        if ok && let Ok(f) = std::fs::OpenOptions::new().write(true).open(&b) {
+        let (a, b) = (Self::save_name(from), Self::save_name(to));
+        let time = self.save_dir.modified(&a).unwrap_or(SystemTime::now());
+        let ok = self.save_dir.read(&a).is_ok_and(|d| self.write(&b, &d));
+        if ok && let Ok(f) = self.save_dir.open_to_change(&b) {
             let _ = f.set_modified(time);
         }
         ok

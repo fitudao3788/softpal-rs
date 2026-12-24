@@ -8,6 +8,10 @@ impl App {
 
     /// Tells the rest of the player that a panel came or went.
     pub(super) fn settle(&mut self, el: &ActiveEventLoop) {
+        if self.engine.is_none() && self.ui.panel().is_none() {
+            self.ui.open(Panel::Library)
+        }
+        self.add_chosen();
         let acts = self.update_ui();
         for a in acts {
             self.act(a)
@@ -52,7 +56,8 @@ impl App {
         }
         let (cards, screen) = (&self.cards, self.refresh.0);
         let before = self.ui.overlay.clone();
-        let acts = self.ui.update(&v.window, &self.settings, || Facts {
+        let games = self.library.as_ref().map_or(&[][..], |l| &l.games);
+        let acts = self.ui.update(&v.window, &self.settings, games, || Facts {
             painter: v.name(),
             on_card: v.enlarges_well(),
             hurries: v.hurries(),
@@ -67,10 +72,29 @@ impl App {
     pub(super) fn act(&mut self, a: Act) {
         let keep = !matches!(
             a,
-            Act::Quit | Act::Close | Act::Sharp(_, false) | Act::Rate(_, false)
+            Act::Quit
+                | Act::Leave
+                | Act::Close
+                | Act::Sharp(_, false)
+                | Act::Rate(_, false)
+                | Act::Play(_)
+                | Act::Forget(_)
+                | Act::Add
+                | Act::Settings
         );
         match a {
+            // The game cannot go on, but the player can.
+            Act::Quit if matches!(self.ui.panel(), Some(Panel::Message(..))) => self.ended = true,
             Act::Quit => self.quit = true,
+            Act::Leave => self.ended = true,
+            Act::Play(place) => self.play(&place),
+            Act::Forget(place) => self.change_library(|l| l.forget(&place).map(|()| String::new())),
+            Act::Add => {
+                if self.chosen.is_none() {
+                    self.choose_games()
+                }
+            }
+            Act::Settings => self.ui.open(Panel::Settings),
             Act::Close => {
                 if self.ui.panel() == Some(&Panel::Settings) {
                     self.settings.store()
@@ -125,7 +149,7 @@ impl App {
 
     /// Asks before the window is closed, like the original.
     pub(super) fn ask_to_quit(&mut self, el: &ActiveEventLoop) {
-        if self.view.is_none() || !self.ready {
+        if self.view.is_none() || !self.ready || self.engine.is_none() {
             return el.exit();
         }
         self.ui.open(Panel::Quit);
