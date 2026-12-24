@@ -16,30 +16,32 @@ pub(super) struct Moved {
 impl Moved {
     pub(super) fn step(
         &mut self,
-        t: u64,
-        m: &mut Motion,
-        a: &std::sync::Arc<Frame>,
-        b: &std::sync::Arc<Frame>,
-        n: u32,
+        ms: u64,
+        motion: &mut Motion,
+        before: &std::sync::Arc<Frame>,
+        after: &std::sync::Arc<Frame>,
+        parts: u32,
         mut gpu: Option<&mut Gpu>,
     ) -> Result<(), String> {
-        if std::sync::Arc::ptr_eq(a, b) {
-            *m = Motion::default();
+        if std::sync::Arc::ptr_eq(before, after) {
+            *motion = Motion::default();
             return Ok(());
         }
         self.steps += 1;
-        let Some(w) = m.between(a, b) else { return Ok(()) };
+        let Some(w) = motion.between(before, after) else {
+            return Ok(());
+        };
         self.tweens += 1;
-        self.far.push((w.longest(), t));
+        self.far.push((w.longest(), ms));
         // No channel may leave the range of the two pictures and their surroundings when nothing moves.
-        let ends = (w.longest().0 == 0.0).then(|| (a.pixels(), b.pixels()));
-        for i in 1..=n {
+        let ends = (w.longest().0 == 0.0).then(|| (before.pixels(), after.pixels()));
+        for i in 1..=parts {
             let c = Instant::now();
-            let f = w.at(i as f32 / (n + 1) as f32);
+            let frame = w.at(i as f32 / (parts + 1) as f32);
             (self.ms, self.made) = (self.ms + c.elapsed().as_secs_f64() * 1e3, self.made + 1);
-            let px = f.pixels();
+            let px = frame.pixels();
             if let Some(g) = &mut gpu {
-                g.draw(&f).map_err(|e| format!("{t} ms: {e}"))?;
+                g.draw(&frame).map_err(|e| format!("{ms} ms: {e}"))?;
                 let many = g
                     .read(None)?
                     .iter()
@@ -51,7 +53,7 @@ impl Moved {
                 self.off += many;
                 if many > 500 {
                     self.wrong
-                        .push(format!("{t} ms: {many} pixels differ from the processor's"))
+                        .push(format!("{ms} ms: {many} pixels differ from the processor's"))
                 }
             }
             if let Some((a, b)) = &ends {
@@ -67,7 +69,7 @@ impl Moved {
                     .count();
                 if out > 500 {
                     self.wrong
-                        .push(format!("{t} ms: {out} pixels outside of both pictures"))
+                        .push(format!("{ms} ms: {out} pixels outside of both pictures"))
                 }
             }
         }

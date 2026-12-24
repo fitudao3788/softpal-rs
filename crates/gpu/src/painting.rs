@@ -8,24 +8,24 @@ pub(super) fn strength(a: u32) -> f32 {
     ((a + (a >> 7)) as f32 / 256.0).min(1.0)
 }
 
-pub(super) fn quad(q: &Quad) -> (Pipe, Inst) {
-    let mode = if (2..=4).contains(&q.blend) {
-        q.blend as u8
+pub(super) fn quad(layer: &Quad) -> (Pipe, Inst) {
+    let mode = if (2..=4).contains(&layer.blend) {
+        layer.blend as u8
     } else {
         0
     };
-    let c = q.color;
+    let c = layer.color;
     let color = [
         (c >> 16 & 255) as f32,
         (c >> 8 & 255) as f32,
         (c & 255) as f32,
         (c >> 24) as f32,
     ];
-    let rect = q.rect.map(|v| v as f32);
+    let rect = layer.rect.map(|v| v as f32);
     let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
-    if q.straight() {
-        let (x, y) = (q.x.round(), q.y.round());
-        let solid = (c == !0 && q.blend <= 1 && q.surf.opaque) as u32 as f32;
+    if layer.straight() {
+        let (x, y) = (layer.x.round(), layer.y.round());
+        let solid = (c == !0 && layer.blend <= 1 && layer.surf.opaque) as u32 as f32;
         return (
             Pipe::Straight(mode),
             [
@@ -38,11 +38,11 @@ pub(super) fn quad(q: &Quad) -> (Pipe, Inst) {
             ],
         );
     }
-    let (sin, cos) = q.rot.sin_cos();
-    let (cx, cy) = (q.x + w / 2.0, q.y + h / 2.0);
+    let (sin, cos) = layer.rot.sin_cos();
+    let (cx, cy) = (layer.x + w / 2.0, layer.y + h / 2.0);
     let (ex, ey) = (
-        ((w / 2.0 * cos).abs() + (h / 2.0 * sin).abs()) * q.scale,
-        ((w / 2.0 * sin).abs() + (h / 2.0 * cos).abs()) * q.scale,
+        ((w / 2.0 * cos).abs() + (h / 2.0 * sin).abs()) * layer.scale,
+        ((w / 2.0 * sin).abs() + (h / 2.0 * cos).abs()) * layer.scale,
     );
     let area = [
         (cx - ex).floor(),
@@ -50,13 +50,13 @@ pub(super) fn quad(q: &Quad) -> (Pipe, Inst) {
         (cx + ex).ceil(),
         (cy + ey).ceil(),
     ];
-    let wave = q.wave.map_or([0.0; 4], |v| [v[0], v[1], v[2], 1.0]);
+    let wave = layer.wave.map_or([0.0; 4], |v| [v[0], v[1], v[2], 1.0]);
     (
         Pipe::Turned(mode),
         [
             area,
             rect,
-            [cx, cy, 1.0 / q.scale, 0.0],
+            [cx, cy, 1.0 / layer.scale, 0.0],
             [cos, sin, mode as f32, 0.0],
             color,
             wave,
@@ -65,22 +65,22 @@ pub(super) fn quad(q: &Quad) -> (Pipe, Inst) {
 }
 
 impl Gpu {
-    pub(super) fn need(&mut self, p: Pipe) {
+    pub(super) fn need(&mut self, pipe: Pipe) {
         self.pipes.extend(self.coming.try_iter());
-        if !self.pipes.contains_key(&p) {
-            let made = self.maker.scene(p);
-            self.pipes.insert(p, made);
+        if !self.pipes.contains_key(&pipe) {
+            let made = self.maker.scene(pipe);
+            self.pipes.insert(pipe, made);
         }
     }
 
     /// Paints a picture. After an error the caller should go on with the processor.
-    pub fn draw(&mut self, f: &Frame) -> Result<(), String> {
+    pub fn draw(&mut self, frame: &Frame) -> Result<(), String> {
         self.check()?;
         // A picture that was never shown still reads the buffers that are written below.
         self.flush();
         self.clock += 1;
         self.tidy();
-        self.glyphs(f)?;
+        self.glyphs(frame)?;
         let (w, h) = (width() as f32, height() as f32);
         let all = [0.0, 0.0, w, h];
         let rgb = |c: u32, a: f32| [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32, a];
@@ -102,7 +102,7 @@ impl Gpu {
                 _ => runs.push((p, t, 1)),
             }
         };
-        for l in &f.layers {
+        for l in &frame.layers {
             match l {
                 Layer::Quad(q) => {
                     let (p, i) = quad(q);
@@ -119,19 +119,19 @@ impl Gpu {
                             [r.x as f32, r.y as f32, r.width as f32, r.at as f32],
                         )
                     });
-                    for g in glyphs {
+                    for glyph in glyphs {
                         let &(_, u, v) = self
                             .atlas
                             .map
-                            .get(&(Arc::as_ptr(&g.mask.0) as usize))
+                            .get(&(Arc::as_ptr(&glyph.mask.0) as usize))
                             .ok_or("文字がありません")?;
                         let (x, y, u, v, gw, gh) = (
-                            g.x as f32,
-                            g.y as f32,
+                            glyph.x as f32,
+                            glyph.y as f32,
                             u as f32,
                             v as f32,
-                            g.mask.w as f32,
-                            g.mask.h as f32,
+                            glyph.mask.w as f32,
+                            glyph.mask.h as f32,
                         );
                         add(
                             Pipe::Glyph,
@@ -141,7 +141,7 @@ impl Gpu {
                                 [u, v, u + gw, v + gh],
                                 [x, y, 0.0, 0.0],
                                 b,
-                                rgb(g.color, *alpha as f32),
+                                rgb(glyph.color, *alpha as f32),
                                 c,
                             ],
                         );
@@ -276,11 +276,11 @@ impl Gpu {
                 pass.set_vertex_buffer(0, b.slice(..))
             }
             let first = i;
-            while let Some((p, t, n)) = runs.get(i) {
-                if *p == Pipe::Ripple && i > first {
+            while let Some((pipe, t, n)) = runs.get(i) {
+                if *pipe == Pipe::Ripple && i > first {
                     break;
                 }
-                pass.set_pipeline(&self.pipes[p]);
+                pass.set_pipeline(&self.pipes[pipe]);
                 pass.set_bind_group(
                     0,
                     match t {

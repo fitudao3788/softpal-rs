@@ -129,35 +129,35 @@ pub(super) struct Header {
 }
 
 pub(super) struct Slice<'a> {
-    pub(super) t: &'a Tables,
-    pub(super) h: Header,
+    pub(super) tables: &'a Tables,
+    pub(super) header: Header,
     pub(super) cols: usize,
     pub(super) rows: usize,
     pub(super) matrix: &'a [[u8; 64]; 2],
     pub(super) out: &'a mut Picture,
     pub(super) refs: [&'a Picture; 2],
-    pub(super) q: i32,
+    pub(super) quantizer: i32,
     pub(super) dc: [i32; 3],
-    pub(super) mv: [[i32; 2]; 2],
+    pub(super) motion: [[i32; 2]; 2],
     pub(super) block: [i32; 64],
 }
 
 impl Slice<'_> {
-    pub(super) fn vector(&mut self, b: &mut Bits, dir: usize) -> Option<()> {
-        let r = self.h.size[dir];
+    pub(super) fn vector(&mut self, bits: &mut Bits, dir: usize) -> Option<()> {
+        let r = self.header.size[dir];
         for c in 0..2 {
-            let code = self.t.motion.read(b)? as i32;
+            let code = self.tables.motion.read(bits)? as i32;
             let mut d = 0;
             if code != 0 {
-                let neg = b.get(1) != 0;
-                d = ((code - 1) << r) + b.get(r) as i32 + 1;
+                let neg = bits.get(1) != 0;
+                d = ((code - 1) << r) + bits.get(r) as i32 + 1;
                 if neg {
                     d = -d
                 }
             }
             let lim = 16 << r;
-            let v = self.mv[dir][c] + d;
-            self.mv[dir][c] = if v >= lim {
+            let v = self.motion[dir][c] + d;
+            self.motion[dir][c] = if v >= lim {
                 v - 2 * lim
             } else if v < -lim {
                 v + 2 * lim
@@ -169,20 +169,20 @@ impl Slice<'_> {
     }
     pub(super) fn compensate(&mut self, n: usize, dirs: u16) {
         let (mx, my) = ((n % self.cols) as i32, (n / self.cols) as i32);
-        let s = self.out.stride;
+        let stride = self.out.stride;
         for (i, flag) in [FORWARD, BACKWARD].into_iter().enumerate() {
             if dirs & flag == 0 {
                 continue;
             }
             let mix = i == 1 && dirs & FORWARD != 0;
-            let k = self.h.full[i] as i32;
-            let [x, y] = self.mv[i].map(|v| v << k);
-            let r = self.refs[i];
+            let k = self.header.full[i] as i32;
+            let [x, y] = self.motion[i].map(|v| v << k);
+            let picture = self.refs[i];
             predict::<16>(
                 &mut self.out.planes[0],
-                &r.planes[0],
-                s,
-                my as usize * 16 * s + mx as usize * 16,
+                &picture.planes[0],
+                stride,
+                my as usize * 16 * stride + mx as usize * 16,
                 mx * 32 + x,
                 my * 32 + y,
                 mix,
@@ -190,9 +190,9 @@ impl Slice<'_> {
             for p in 1..3 {
                 predict::<8>(
                     &mut self.out.planes[p],
-                    &r.planes[p],
-                    s / 2,
-                    my as usize * 4 * s + mx as usize * 8,
+                    &picture.planes[p],
+                    stride / 2,
+                    my as usize * 4 * stride + mx as usize * 8,
                     mx * 16 + x / 2,
                     my * 16 + y / 2,
                     mix,
@@ -201,15 +201,15 @@ impl Slice<'_> {
         }
     }
     /// Decodes the coefficients of one block and adds it to the picture.
-    pub(super) fn residual(&mut self, b: &mut Bits, n: usize, i: usize, intra: bool) -> Option<()> {
+    pub(super) fn residual(&mut self, bits: &mut Bits, n: usize, i: usize, intra: bool) -> Option<()> {
         self.block = [0; 64];
-        let m = &self.matrix[!intra as usize];
-        let mut k = 0;
+        let matrix = &self.matrix[!intra as usize];
+        let mut position = 0;
         if intra {
             let c = i.saturating_sub(3);
-            let size = self.t.dc[(i > 3) as usize].read(b)? as u32;
+            let size = self.tables.dc[(i > 3) as usize].read(bits)? as u32;
             if size > 0 {
-                let v = b.get(size) as i32;
+                let v = bits.get(size) as i32;
                 self.dc[c] += if v >> (size - 1) != 0 {
                     v
                 } else {
@@ -217,41 +217,41 @@ impl Slice<'_> {
                 };
             }
             self.block[0] = (self.dc[c] * 8).clamp(-2048, 2047);
-            k = 1;
-        } else if b.peek() >> 31 != 0 {
+            position = 1;
+        } else if bits.peek() >> 31 != 0 {
             // The first coefficient has a shorter code for run 0, level 1.
-            let neg = b.get(2) & 1 != 0;
-            self.store(0, 1, neg, m[0], false);
-            k = 1;
+            let neg = bits.get(2) & 1 != 0;
+            self.store(0, 1, neg, matrix[0], false);
+            position = 1;
         }
         loop {
-            let p = b.peek();
-            let c = if p >> 26 != 0 {
-                self.t.short.read(b)?
+            let p = bits.peek();
+            let code = if p >> 26 != 0 {
+                self.tables.short.read(bits)?
             } else {
-                b.at += 6;
-                self.t.long.read(b)?
+                bits.at += 6;
+                self.tables.long.read(bits)?
             };
-            let (run, level, neg) = match c {
+            let (run, level, neg) = match code {
                 END => break,
                 LONG => {
-                    let run = b.get(6) as usize;
-                    let l = match b.get(8) as i32 {
-                        0 => b.get(8) as i32,
-                        128 => b.get(8) as i32 - 256,
+                    let run = bits.get(6) as usize;
+                    let l = match bits.get(8) as i32 {
+                        0 => bits.get(8) as i32,
+                        128 => bits.get(8) as i32 - 256,
                         l => l as u8 as i8 as i32,
                     };
                     (run, l.abs(), l < 0)
                 }
-                _ => ((c >> 8) as usize, (c & 255) as i32, b.get(1) != 0),
+                _ => ((code >> 8) as usize, (code & 255) as i32, bits.get(1) != 0),
             };
-            k += run;
-            if k > 63 {
+            position += run;
+            if position > 63 {
                 return None;
             }
-            let z = ZIGZAG[k] as usize;
-            self.store(z, level, neg, m[z], intra);
-            k += 1;
+            let z = ZIGZAG[position] as usize;
+            self.store(z, level, neg, matrix[z], intra);
+            position += 1;
         }
         let s = if i < 4 {
             self.out.stride
@@ -293,30 +293,30 @@ impl Slice<'_> {
     #[inline]
     pub(super) fn store(&mut self, z: usize, level: i32, neg: bool, m: u8, intra: bool) {
         let v = if intra {
-            (level * self.q * m as i32) >> 3
+            (level * self.quantizer * m as i32) >> 3
         } else {
-            ((2 * level + 1) * self.q * m as i32) >> 4
+            ((2 * level + 1) * self.quantizer * m as i32) >> 4
         };
         // Even values are moved towards zero.
         let v = if v == 0 { 0 } else { ((v - 1) | 1).min(2047) };
         self.block[z] = if neg { -v } else { v };
     }
     pub(super) fn decode(&mut self, d: &[u8], row: usize) -> Option<()> {
-        let mut b = Bits { d, at: 0 };
-        self.q = b.get(5) as i32;
-        while b.get(1) != 0 {
-            b.get(8);
-            if b.over() {
+        let mut bits = Bits { data: d, at: 0 };
+        self.quantizer = bits.get(5) as i32;
+        while bits.get(1) != 0 {
+            bits.get(8);
+            if bits.over() {
                 return None;
             }
         }
-        let mut n = (row * self.cols).wrapping_sub(1);
+        let mut block = (row * self.cols).wrapping_sub(1);
         let mut first = true;
         let mut last = FORWARD;
         loop {
             let mut step = 0;
             loop {
-                match self.t.address.read(&mut b)? {
+                match self.tables.address.read(&mut bits)? {
                     STUFFING => {}
                     ESCAPE => step += 33,
                     v => {
@@ -324,68 +324,68 @@ impl Slice<'_> {
                         break;
                     }
                 }
-                if b.over() {
+                if bits.over() {
                     return None;
                 }
             }
             if !first && step > 1 {
                 self.dc = [128; 3];
-                if self.h.kind == 2 {
-                    self.mv = [[0; 2]; 2];
+                if self.header.kind == 2 {
+                    self.motion = [[0; 2]; 2];
                     last = FORWARD
                 }
                 for _ in 1..step {
-                    n += 1;
-                    if n >= self.cols * self.rows {
+                    block += 1;
+                    if block >= self.cols * self.rows {
                         return None;
                     }
-                    self.compensate(n, last);
+                    self.compensate(block, last);
                 }
-                n += 1;
+                block += 1;
             } else {
-                n = n.wrapping_add(step)
+                block = block.wrapping_add(step)
             }
             first = false;
-            if n >= self.cols * self.rows {
+            if block >= self.cols * self.rows {
                 return None;
             }
-            let t = self.t.types[self.h.kind as usize - 1].read(&mut b)?;
-            if t & QUANT != 0 {
-                self.q = b.get(5) as i32
+            let kind = self.tables.types[self.header.kind as usize - 1].read(&mut bits)?;
+            if kind & QUANT != 0 {
+                self.quantizer = bits.get(5) as i32
             }
-            if t & INTRA != 0 {
-                self.mv = [[0; 2]; 2];
+            if kind & INTRA != 0 {
+                self.motion = [[0; 2]; 2];
                 for i in 0..6 {
-                    self.residual(&mut b, n, i, true)?
+                    self.residual(&mut bits, block, i, true)?
                 }
             } else {
                 self.dc = [128; 3];
-                if t & FORWARD != 0 {
-                    self.vector(&mut b, 0)?
-                } else if self.h.kind == 2 {
-                    self.mv[0] = [0; 2]
+                if kind & FORWARD != 0 {
+                    self.vector(&mut bits, 0)?
+                } else if self.header.kind == 2 {
+                    self.motion[0] = [0; 2]
                 }
-                if t & BACKWARD != 0 {
-                    self.vector(&mut b, 1)?
+                if kind & BACKWARD != 0 {
+                    self.vector(&mut bits, 1)?
                 }
-                last = if self.h.kind == 2 {
+                last = if self.header.kind == 2 {
                     FORWARD
                 } else {
-                    t & (FORWARD | BACKWARD)
+                    kind & (FORWARD | BACKWARD)
                 };
-                self.compensate(n, last);
-                let c = if t & PATTERN != 0 {
-                    self.t.coded.read(&mut b)?
+                self.compensate(block, last);
+                let c = if kind & PATTERN != 0 {
+                    self.tables.coded.read(&mut bits)?
                 } else {
                     0
                 };
                 for i in 0..6 {
                     if c >> (5 - i) & 1 != 0 {
-                        self.residual(&mut b, n, i, false)?
+                        self.residual(&mut bits, block, i, false)?
                     }
                 }
             }
-            if b.peek() >> 9 == 0 {
+            if bits.peek() >> 9 == 0 {
                 return Some(());
             }
         }

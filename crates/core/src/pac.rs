@@ -55,17 +55,17 @@ impl Pac {
     }
 }
 
-fn parse_index(b: &[u8]) -> io::Result<HashMap<String, (usize, usize)>> {
-    if b.get(..4) != Some(b"PAC ") {
+fn parse_index(bytes: &[u8]) -> io::Result<HashMap<String, (usize, usize)>> {
+    if bytes.get(..4) != Some(b"PAC ") {
         return [16, 32]
             .into_iter()
-            .find_map(|n| old_index(b, n))
+            .find_map(|n| old_index(bytes, n))
             .ok_or_else(|| bad("not a PAC archive"));
     }
-    let n = u32_at(b, 8).ok_or_else(|| bad("truncated"))? as usize;
+    let n = u32_at(bytes, 8).ok_or_else(|| bad("truncated"))? as usize;
     let table = n
         .checked_mul(ENTRY)
-        .and_then(|l| b.get(TABLE..TABLE.checked_add(l)?))
+        .and_then(|l| bytes.get(TABLE..TABLE.checked_add(l)?))
         .ok_or_else(|| bad("truncated index"))?;
     let mut index = HashMap::with_capacity(n);
     for e in table.chunks_exact(ENTRY) {
@@ -73,7 +73,7 @@ fn parse_index(b: &[u8]) -> io::Result<HashMap<String, (usize, usize)>> {
         let name = encoding_rs::SHIFT_JIS.decode(&e[..end]).0.to_ascii_uppercase();
         let size = u32_at(e, 32).unwrap() as usize;
         let off = u32_at(e, 36).unwrap() as usize;
-        if off.checked_add(size).is_none_or(|x| x > b.len()) {
+        if off.checked_add(size).is_none_or(|x| x > bytes.len()) {
             return Err(bad("entry outside archive"));
         }
         index.insert(name, (off, size));
@@ -82,14 +82,14 @@ fn parse_index(b: &[u8]) -> io::Result<HashMap<String, (usize, usize)>> {
 }
 
 /// Table of the older format with names of `len` bytes. The data has to start right behind it.
-fn old_index(b: &[u8], len: usize) -> Option<HashMap<String, (usize, usize)>> {
-    let n = u16_at(b, 0).filter(|n| *n > 0)? as usize;
+fn old_index(bytes: &[u8], len: usize) -> Option<HashMap<String, (usize, usize)>> {
+    let n = u16_at(bytes, 0).filter(|n| *n > 0)? as usize;
     let end = OLD_TABLE + n * (len + 8);
     let mut index = HashMap::with_capacity(n);
-    for (i, e) in b.get(OLD_TABLE..end)?.chunks_exact(len + 8).enumerate() {
+    for (i, e) in bytes.get(OLD_TABLE..end)?.chunks_exact(len + 8).enumerate() {
         let (size, off) = (u32_at(e, len)? as usize, u32_at(e, len + 4)? as usize);
         let name = &e[..e[..len].iter().position(|&c| c == 0).unwrap_or(len)];
-        if i == 0 && off != end || off < end || off.checked_add(size)? > b.len() || name.is_empty() {
+        if i == 0 && off != end || off < end || off.checked_add(size)? > bytes.len() || name.is_empty() {
             return None;
         }
         index.insert(
@@ -111,8 +111,8 @@ pub struct Assets {
 impl Assets {
     pub fn open(dir: &Path) -> io::Result<Self> {
         let mut pacs = Vec::new();
-        for e in std::fs::read_dir(dir)? {
-            let p = e?.path();
+        for entry in std::fs::read_dir(dir)? {
+            let p = entry?.path();
             if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("pac")) {
                 let stem = p.file_stem().unwrap().to_string_lossy().to_ascii_lowercase();
                 pacs.push((stem, Pac::open(&p)?));
@@ -121,27 +121,27 @@ impl Assets {
         pacs.sort_by(|a, b| a.0.cmp(&b.0));
         let mut loose = HashMap::new();
         for d in [dir.to_path_buf(), dir.join("data")] {
-            for p in std::fs::read_dir(d)
+            for path in std::fs::read_dir(d)
                 .into_iter()
                 .flatten()
                 .flatten()
                 .map(|e| e.path())
             {
-                if !p
+                if !path
                     .extension()
                     .is_some_and(|x| LOOSE.iter().any(|l| x.eq_ignore_ascii_case(l)))
                 {
                     continue;
                 }
-                let f = File::open(&p)?;
-                if f.metadata()?.len() == 0 {
+                let file = File::open(&path)?;
+                if file.metadata()?.len() == 0 {
                     continue;
                 }
                 // SAFETY: as for archives, the game folder is not modified while the program runs.
-                let m = unsafe { Mmap::map(&f)? };
+                let m = unsafe { Mmap::map(&file)? };
                 loose
-                    .entry(p.file_name().unwrap().to_string_lossy().to_uppercase())
-                    .or_insert((p, m));
+                    .entry(path.file_name().unwrap().to_string_lossy().to_uppercase())
+                    .or_insert((path, m));
             }
         }
         if pacs.is_empty() && !loose.contains_key("SCRIPT.SRC") {
@@ -192,8 +192,8 @@ impl Assets {
     }
     /// Finds `stem` with any of the extensions (without dot).
     pub fn find(&self, stem: &str, exts: &[&str]) -> Option<(String, &[u8])> {
-        if let Some(d) = stem.contains('.').then(|| self.get(stem)).flatten() {
-            return Some((stem.to_ascii_uppercase(), d));
+        if let Some(data) = stem.contains('.').then(|| self.get(stem)).flatten() {
+            return Some((stem.to_ascii_uppercase(), data));
         }
         exts.iter().find_map(|x| {
             let n = format!("{stem}.{x}").to_ascii_uppercase();

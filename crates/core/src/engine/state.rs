@@ -10,8 +10,8 @@ pub(super) struct TextBox {
     pub(super) y: i32,
     pub(super) w: i32,
     pub(super) h: i32,
-    pub(super) nx: i32,
-    pub(super) ny: i32,
+    pub(super) name_x: i32,
+    pub(super) name_y: i32,
     pub(super) spacing: i32,
     pub(super) fg: u32,
     pub(super) edge: u32,
@@ -65,7 +65,7 @@ pub(super) struct Button {
 #[derive(Clone, Default)]
 pub(super) struct Group {
     pub(super) active: bool,
-    pub(super) se: [i32; 2],
+    pub(super) sounds: [i32; 2],
     pub(super) buttons: BTreeMap<i32, Button>,
     pub(super) hover: Option<i32>,
     pub(super) entered: Option<i32>,
@@ -93,7 +93,7 @@ pub(super) struct Choice {
 pub(super) struct Section {
     pub(super) kind: u8,
     pub(super) target: i32,
-    pub(super) p: [i32; 10],
+    pub(super) params: [i32; 10],
     pub(super) dur: u32,
 }
 

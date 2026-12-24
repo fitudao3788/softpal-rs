@@ -30,16 +30,25 @@ impl Compare {
             worst: vec![],
         })
     }
-    pub(super) fn frame(&mut self, t: u64, f: &std::sync::Arc<Frame>, px: &[u32]) -> Result<(), String> {
-        if self.last.as_ref().is_some_and(|l| std::sync::Arc::ptr_eq(l, f)) {
+    pub(super) fn frame(
+        &mut self,
+        t: u64,
+        picture: &std::sync::Arc<Frame>,
+        pixels: &[u32],
+    ) -> Result<(), String> {
+        if self
+            .last
+            .as_ref()
+            .is_some_and(|l| std::sync::Arc::ptr_eq(l, picture))
+        {
             return Ok(());
         }
-        self.last = Some(f.clone());
+        self.last = Some(picture.clone());
         let c = Instant::now();
-        self.gpu.draw(f).map_err(|e| format!("{t} ms: {e}"))?;
+        self.gpu.draw(picture).map_err(|e| format!("{t} ms: {e}"))?;
         (self.ms, self.frames) = (self.ms + c.elapsed().as_secs_f64() * 1e3, self.frames + 1);
         let (mut max, mut many) = (0, 0);
-        for (a, b) in self.gpu.read(None)?.iter().zip(px) {
+        for (a, b) in self.gpu.read(None)?.iter().zip(pixels) {
             let d = (0..3)
                 .map(|i| (a >> (8 * i) & 255).abs_diff(b >> (8 * i) & 255))
                 .max()
@@ -49,7 +58,7 @@ impl Compare {
             many += (d > 2) as u64;
         }
         if many > 0 {
-            let mut kinds: Vec<&str> = f
+            let mut kinds: Vec<&str> = picture
                 .layers
                 .iter()
                 .map(|l| match l {

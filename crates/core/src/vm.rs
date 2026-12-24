@@ -55,12 +55,12 @@ pub enum Step {
 }
 
 impl<B: Default> Vm<B> {
-    pub fn new(t: &Tables) -> Self {
+    pub fn new(tables: &Tables) -> Self {
         Self {
             mem: vec![0; SIZE],
-            table: t.mem.clone(),
+            table: tables.mem.clone(),
             sp: 0,
-            pc: t.entry() as usize / 4,
+            pc: tables.entry() as usize / 4,
             ret: 0,
             frames: vec![],
             saved: vec![],
@@ -75,12 +75,12 @@ impl<B: Default> Vm<B> {
         usize::try_from(base as i64 + i as i64).ok().filter(|&i| i < SIZE)
     }
     fn operand(&mut self, code: &[u32]) -> Option<Loc> {
-        let v = *code.get(self.pc)?;
+        let word = *code.get(self.pc)?;
         self.pc += 1;
-        let lo = (v & 0xffff) as usize;
-        let hi = (v >> 16 & 0xfff) as i32;
+        let lo = (word & 0xffff) as usize;
+        let hi = (word >> 16 & 0xfff) as i32;
         let loc = |s: &Self| s.mem.get(LOCAL + lo).copied().filter(|_| lo < 255);
-        Some(match v >> 28 {
+        Some(match word >> 28 {
             1 => Loc::Mem(Self::mem_idx(GLOBAL, loc(self)?)?),
             2 => Loc::Mem(Self::mem_idx(WORK, loc(self)?)?),
             3 => Loc::Mem(Self::idx(STACK, 64, lo as i32)?),
@@ -96,7 +96,7 @@ impl<B: Default> Vm<B> {
             }
             8 => Loc::Mem(Self::mem_idx(ARGS, self.mem[ARG_TOP].checked_sub(lo as i32)?)?),
             9 => Loc::Mem(BASE),
-            _ => Loc::Imm(v as i32),
+            _ => Loc::Imm(word as i32),
         })
     }
     fn read(&self, l: &Loc) -> Option<i32> {
@@ -204,18 +204,18 @@ impl<B: Default> Vm<B> {
         self.pc = target;
     }
 
-    pub fn step(&mut self, t: &Tables) -> Step {
+    pub fn step(&mut self, tables: &Tables) -> Step {
         let at = self.pc;
-        self.exec(t).unwrap_or_else(|| {
+        self.exec(tables).unwrap_or_else(|| {
             Step::Fault(format!(
                 "bad operand or memory access at word {at}, code {:#x}",
-                t.code.get(at).copied().unwrap_or(0)
+                tables.code.get(at).copied().unwrap_or(0)
             ))
         })
     }
 
-    fn exec(&mut self, t: &Tables) -> Option<Step> {
-        let code = &t.code[..];
+    fn exec(&mut self, tables: &Tables) -> Option<Step> {
+        let code = &tables.code[..];
         let op = *code.get(self.pc)?;
         self.pc += 1;
         if op >> 16 != 1 {
@@ -224,47 +224,47 @@ impl<B: Default> Vm<B> {
                 self.pc - 1
             )));
         }
-        let label = |id: i32| t.label(id).map(|b| b as usize / 4);
+        let label = |id: i32| tables.label(id).map(|b| b as usize / 4);
         match op & 0xffff {
             o @ (0x01..=0x08 | 0x0c..=0x13 | 0x1a..=0x1c) => {
-                let d = self.operand(code)?;
+                let location = self.operand(code)?;
                 let s = self.operand(code)?;
-                let b = self.read(&s)?;
-                let a = if o == 1 { 0 } else { self.read(&d)? };
+                let right = self.read(&s)?;
+                let left = if o == 1 { 0 } else { self.read(&location)? };
                 let v = match o {
-                    0x01 => b,
-                    0x02 => a.wrapping_add(b),
-                    0x03 => a.wrapping_sub(b),
-                    0x04 => a.wrapping_mul(b),
+                    0x01 => right,
+                    0x02 => left.wrapping_add(right),
+                    0x03 => left.wrapping_sub(right),
+                    0x04 => left.wrapping_mul(right),
                     0x05 => {
-                        if b == 0 {
-                            a
+                        if right == 0 {
+                            left
                         } else {
-                            a.wrapping_div(b)
+                            left.wrapping_div(right)
                         }
                     }
-                    0x06 => a & b,
-                    0x07 => a | b,
-                    0x08 => a ^ b,
-                    0x0c => (a == b) as i32,
-                    0x0d => (a != b) as i32,
-                    0x0e => (a <= b) as i32,
-                    0x0f => (a >= b) as i32,
-                    0x10 => (a < b) as i32,
-                    0x11 => (a > b) as i32,
-                    0x12 => (a != 0 || b != 0) as i32,
-                    0x13 => (a != 0 && b != 0) as i32,
+                    0x06 => left & right,
+                    0x07 => left | right,
+                    0x08 => left ^ right,
+                    0x0c => (left == right) as i32,
+                    0x0d => (left != right) as i32,
+                    0x0e => (left <= right) as i32,
+                    0x0f => (left >= right) as i32,
+                    0x10 => (left < right) as i32,
+                    0x11 => (left > right) as i32,
+                    0x12 => (left != 0 || right != 0) as i32,
+                    0x13 => (left != 0 && right != 0) as i32,
                     0x1a => {
-                        if b == 0 {
+                        if right == 0 {
                             0
                         } else {
-                            a.wrapping_rem(b)
+                            left.wrapping_rem(right)
                         }
                     }
-                    0x1b => a.wrapping_shl(b as u32),
-                    _ => a.wrapping_shr(b as u32),
+                    0x1b => left.wrapping_shl(right as u32),
+                    _ => left.wrapping_shr(right as u32),
                 };
-                self.write(&d, v)?;
+                self.write(&location, v)?;
             }
             0x09 => {
                 let l = self.operand(code)?;

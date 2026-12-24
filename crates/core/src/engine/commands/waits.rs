@@ -2,9 +2,9 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn wait_command(&mut self, f: u8) {
+    pub(super) fn wait_command(&mut self, function: u8) {
         let now = self.state.now;
-        match f {
+        match function {
             // -1 waits for a click, without end if clicks do not count.
             0 => {
                 let [t, skip] = self.args();
@@ -19,7 +19,7 @@ impl Engine {
             }
             1 | 7 => {
                 let [t] = self.args();
-                if (f, t) == (1, -1) {
+                if (function, t) == (1, -1) {
                     self.set_waiting(true)
                 }
                 self.state.block = if t == -1 {
@@ -48,7 +48,7 @@ impl Engine {
             }
             9 => self.state.timers[1] = self.state.timers[0],
             0xa => self.state.timers = [self.state.timers[1], 0],
-            _ => self.unknown_command(7, f),
+            _ => self.unknown_command(7, function),
         }
     }
 }

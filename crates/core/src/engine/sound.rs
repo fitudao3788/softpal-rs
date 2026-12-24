@@ -62,24 +62,24 @@ impl Engine {
     }
 
     /// Starts `file` with the arguments in `p`.
-    pub(super) fn play(&mut self, bus: Bus, ch: i32, file: &str, mut p: Playing, fade: i32) {
+    pub(super) fn play(&mut self, bus: Bus, ch: i32, file: &str, mut playing: Playing, fade: i32) {
         if file.is_empty() {
             return;
         }
         let name = format!("{file}.OGG");
-        let Some(d) = self.assets.get(&name) else {
+        let Some(data) = self.assets.get(&name) else {
             if self.trace {
                 eprintln!("missing sound {name}")
             }
             return;
         };
-        p.looped = p.flags & 1 != 0;
-        p.until = self.state.now + ogg_ms(d).unwrap_or(0);
-        p.name.clone_from(&name);
-        let region = (bus == Bus::Bgm && p.flags & 16 != 0 && p.args[2] > p.args[0])
-            .then_some((p.args[0].max(0) as u32, p.args[2] as u32));
-        let (looped, volume, pan) = (p.looped, self.gain(bus, &p), p.pan);
-        self.state.sounds.insert((bus, ch), p);
+        playing.looped = playing.flags & 1 != 0;
+        playing.until = self.state.now + ogg_ms(data).unwrap_or(0);
+        playing.name.clone_from(&name);
+        let region = (bus == Bus::Bgm && playing.flags & 16 != 0 && playing.args[2] > playing.args[0])
+            .then_some((playing.args[0].max(0) as u32, playing.args[2] as u32));
+        let (looped, volume, pan) = (playing.looped, self.gain(bus, &playing), playing.pan);
+        self.state.sounds.insert((bus, ch), playing);
         self.events.push(Event::Play {
             bus,
             ch,
@@ -168,13 +168,13 @@ impl Engine {
     }
 
     pub(super) fn pause(&mut self, bus: Bus, ch: i32, paused: bool, fade: i32) {
-        for (k, p) in self
+        for (k, playing) in self
             .state
             .sounds
             .iter_mut()
             .filter(|(k, p)| k.0 == bus && (ch == -1 || k.1 == ch) && p.paused != paused)
         {
-            p.paused = paused;
+            playing.paused = paused;
             self.events.push(Event::Pause {
                 bus,
                 ch: k.1,
@@ -217,19 +217,19 @@ impl Engine {
         self.voice_name(ch, &n, flags, fade)
     }
 
-    pub(super) fn voice_name(&mut self, ch: i32, n: &str, flags: i32, fade: i32) -> bool {
+    pub(super) fn voice_name(&mut self, ch: i32, name: &str, flags: i32, fade: i32) -> bool {
         let (_, on, volume, _) = self
-            .speaker(n)
+            .speaker(name)
             .map_or((1, 1, 100, [0; 16]), |i| self.system.voices[i]);
-        if n.is_empty() || self.skipping() && flags & 8 == 0 || on == 0 {
+        if name.is_empty() || self.skipping() && flags & 8 == 0 || on == 0 {
             return false;
         }
         let volume = if flags & 0x40 != 0 { 100 } else { volume };
         let fade = self.fade(Bus::Voice, flags, fade);
         // .MIX files are lists of 32-byte names played together.
-        let names = match self.assets.get(&format!("{n}.MIX")) {
+        let names = match self.assets.get(&format!("{name}.MIX")) {
             Some(m) => m.chunks_exact(32).map(|e| sjis(e).to_uppercase()).collect(),
-            None => vec![n.to_string()],
+            None => vec![name.to_string()],
         };
         for (i, n) in names.iter().enumerate() {
             let pan = self.voice_pan(n, flags).unwrap_or(0);

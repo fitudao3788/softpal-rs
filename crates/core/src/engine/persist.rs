@@ -48,13 +48,13 @@ fn word(b: &[u8], at: usize) -> i32 {
 }
 
 /// Cuts at a character boundary so that a truncated field stays valid Shift_JIS.
-fn fit(b: &[u8], max: usize) -> &[u8] {
-    if b.len() <= max {
-        return b;
+fn fit(text: &[u8], max: usize) -> &[u8] {
+    if text.len() <= max {
+        return text;
     }
     let mut n = 0;
-    while n < b.len() {
-        let w = if matches!(b[n], 0x81..=0x9f | 0xe0..=0xfc) {
+    while n < text.len() {
+        let w = if matches!(text[n], 0x81..=0x9f | 0xe0..=0xfc) {
             2
         } else {
             1
@@ -64,7 +64,7 @@ fn fit(b: &[u8], max: usize) -> &[u8] {
         }
         n += w;
     }
-    &b[..n]
+    &text[..n]
 }
 
 fn sjis_bytes(s: &str) -> Vec<u8> {
@@ -75,23 +75,23 @@ fn sjis_bytes(s: &str) -> Vec<u8> {
 const PAGE_TEXT: usize = 36;
 
 impl Engine {
-    pub(super) fn save_path(&self, n: i32) -> PathBuf {
-        self.save_dir.join(if n == CONTINUE {
+    pub(super) fn save_path(&self, slot: i32) -> PathBuf {
+        self.save_dir.join(if slot == CONTINUE {
             "continue.dat".into()
         } else {
-            format!("save{n:03}.dat")
+            format!("save{slot:03}.dat")
         })
     }
 
-    fn write(&self, p: &Path, b: &[u8]) -> bool {
-        let t = p.with_extension("tmp");
-        let r = std::fs::create_dir_all(&self.save_dir)
-            .and_then(|()| std::fs::write(&t, b))
-            .and_then(|()| std::fs::rename(&t, p));
-        if let Err(e) = &r {
-            eprintln!("cannot write {}: {e}", p.display())
+    fn write(&self, target: &Path, bytes: &[u8]) -> bool {
+        let path = target.with_extension("tmp");
+        let written = std::fs::create_dir_all(&self.save_dir)
+            .and_then(|()| std::fs::write(&path, bytes))
+            .and_then(|()| std::fs::rename(&path, target));
+        if let Err(error) = &written {
+            eprintln!("cannot write {}: {error}", target.display())
         }
-        r.is_ok()
+        written.is_ok()
     }
 
     pub fn save_system(&mut self) {
@@ -103,54 +103,60 @@ impl Engine {
         }
     }
 
-    pub fn save(&mut self, n: i32) -> bool {
-        let Some(mut f) = self.snapshot.clone().filter(|_| (CONTINUE..1000).contains(&n)) else {
+    pub fn save(&mut self, slot: i32) -> bool {
+        let Some(mut f) = self.snapshot.clone().filter(|_| (CONTINUE..1000).contains(&slot)) else {
             return false;
         };
         put_str(&mut f.text, fit(&self.state.save_text, 511));
         f.thumb = self.thumb.clone().unwrap_or_else(|| self.thumbnail());
         f.size = [self.state.thumb.0, self.state.thumb.1];
-        self.write(&self.save_path(n), &f.to_bytes())
+        self.write(&self.save_path(slot), &f.to_bytes())
     }
 
-    pub(super) fn read_save(&self, n: i32) -> Option<SaveFile> {
-        SaveFile::parse(&std::fs::read(self.save_path(n)).ok()?)
+    pub(super) fn read_save(&self, slot: i32) -> Option<SaveFile> {
+        SaveFile::parse(&std::fs::read(self.save_path(slot)).ok()?)
     }
 
-    pub(super) fn save_time(&self, n: i32) -> Option<chrono::DateTime<chrono::Local>> {
-        Some(std::fs::metadata(self.save_path(n)).ok()?.modified().ok()?.into())
+    pub(super) fn save_time(&self, slot: i32) -> Option<chrono::DateTime<chrono::Local>> {
+        Some(
+            std::fs::metadata(self.save_path(slot))
+                .ok()?
+                .modified()
+                .ok()?
+                .into(),
+        )
     }
 
-    pub(super) fn is_locked(&self, n: i32) -> bool {
+    pub(super) fn is_locked(&self, slot: i32) -> bool {
         use std::io::Read;
         let mut b = [0; 4];
-        std::fs::File::open(self.save_path(n))
+        std::fs::File::open(self.save_path(slot))
             .and_then(|mut f| f.read_exact(&mut b))
             .is_ok()
             && b != [0; 4]
     }
 
     /// The lock is the first word of the file; the date shown in the list must not change.
-    pub(super) fn set_locked(&self, n: i32, on: i32) {
+    pub(super) fn set_locked(&self, slot: i32, on: i32) {
         use std::io::Write;
         let r = std::fs::OpenOptions::new()
             .write(true)
-            .open(self.save_path(n))
+            .open(self.save_path(slot))
             .and_then(|mut f| {
                 let t = f.metadata()?.modified()?;
                 f.write_all(&on.to_le_bytes())?;
                 f.set_modified(t)
             });
         if let Err(e) = r {
-            eprintln!("cannot lock save {n}: {e}")
+            eprintln!("cannot lock save {slot}: {e}")
         }
     }
 
-    pub(super) fn delete_save(&mut self, n: i32) -> bool {
-        if self.system.config[NEWEST] == n {
+    pub(super) fn delete_save(&mut self, slot: i32) -> bool {
+        if self.system.config[NEWEST] == slot {
             self.system.config[NEWEST] = -1
         }
-        std::fs::remove_file(self.save_path(n)).is_ok()
+        std::fs::remove_file(self.save_path(slot)).is_ok()
     }
 
     /// Exchanges two slots; a missing one simply moves.
@@ -197,11 +203,11 @@ impl Engine {
     }
 
     // ---- file to state --------------------------------------------------------------------
-    pub fn load(&mut self, n: i32) -> bool {
-        let f = if n == PREVIOUS {
+    pub fn load(&mut self, slot: i32) -> bool {
+        let f = if slot == PREVIOUS {
             self.previous.take()
         } else {
-            self.read_save(n)
+            self.read_save(slot)
         };
         let Some(f) = f else { return false };
         self.restore(&f);
@@ -216,7 +222,12 @@ impl Engine {
     pub(super) fn end_scene_skip(&mut self, back: usize) -> bool {
         if self.state.scene_skip.take().is_none()
             || self.state.no_save
-            || self.state.vm.frames.iter().any(|f| f.kind != FrameKind::Call)
+            || self
+                .state
+                .vm
+                .frames
+                .iter()
+                .any(|frame| frame.kind != FrameKind::Call)
         {
             return false;
         }
@@ -268,7 +279,7 @@ mod tests {
                 .map(|i| Section {
                     kind: 14,
                     target: i,
-                    p: [1, -2, 3, -4, i, 0, 0, 0, 0, i],
+                    params: [1, -2, 3, -4, i, 0, 0, 0, 0, i],
                     dur: 9,
                 })
                 .collect(),
@@ -277,7 +288,7 @@ mod tests {
         assert_eq!((b.mode, b.loops, b.start, b.lines.len()), (3, 4, 5, 1));
         let s = &b.lines[&31][31];
         assert_eq!(
-            (s.kind, s.target, s.p, s.dur),
+            (s.kind, s.target, s.params, s.dur),
             (14, 31, [1, -2, 3, -4, 31, 0, 0, 0, 0, 31], 9)
         );
     }

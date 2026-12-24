@@ -14,21 +14,25 @@ pub(super) const SEPIA: [(u32, [u32; 3]); 9] = [
     (255, [255, 255, 255]),
 ];
 
-pub(super) fn filter(mut i: Image, kind: u8) -> Image {
+pub(super) fn filter(mut image: Image, kind: u8) -> Image {
     match kind {
-        1 | 2 => i.bgra.par_chunks_exact_mut(4).with_min_len(4096).for_each(|p| {
-            let l = (p[0] as u32 + p[1] as u32 * 6 + p[2] as u32 * 3) / 10;
-            let c = if kind == 2 {
-                [l; 3]
-            } else {
-                let k = SEPIA.windows(2).position(|w| l <= w[1].0).unwrap_or(7);
-                let ((l0, a), (l1, b)) = (SEPIA[k], SEPIA[k + 1]);
-                std::array::from_fn(|c| (a[c] * (l1 - l) + b[c] * (l - l0)) / (l1 - l0))
-            };
-            (p[0], p[1], p[2]) = (c[2] as u8, c[1] as u8, c[0] as u8);
-        }),
-        3 => soften(&mut i),
-        4 => i
+        1 | 2 => image
+            .bgra
+            .par_chunks_exact_mut(4)
+            .with_min_len(4096)
+            .for_each(|p| {
+                let l = (p[0] as u32 + p[1] as u32 * 6 + p[2] as u32 * 3) / 10;
+                let c = if kind == 2 {
+                    [l; 3]
+                } else {
+                    let k = SEPIA.windows(2).position(|w| l <= w[1].0).unwrap_or(7);
+                    let ((l0, a), (l1, b)) = (SEPIA[k], SEPIA[k + 1]);
+                    std::array::from_fn(|c| (a[c] * (l1 - l) + b[c] * (l - l0)) / (l1 - l0))
+                };
+                (p[0], p[1], p[2]) = (c[2] as u8, c[1] as u8, c[0] as u8);
+            }),
+        3 => soften(&mut image),
+        4 => image
             .bgra
             .as_chunks_mut::<4>()
             .0
@@ -37,12 +41,12 @@ pub(super) fn filter(mut i: Image, kind: u8) -> Image {
             .for_each(|p| (0..3).for_each(|c| p[c] = !p[c])),
         5..=12 => {
             for _ in 0..2 {
-                box_blur(&mut i, (kind - 4) as usize)
+                box_blur(&mut image, (kind - 4) as usize)
             }
         }
         _ => {}
     }
-    i
+    image
 }
 
 /// Each pixel counts as much as its four neighbours together; the opacity stays.
@@ -67,9 +71,9 @@ pub(super) fn soften(i: &mut Image) {
 }
 
 /// Separable box blur on premultiplied colour.
-pub(super) fn box_blur(i: &mut Image, r: usize) {
-    let (w, h) = (i.width as usize, i.height as usize);
-    let src: Vec<[u32; 4]> = i
+pub(super) fn box_blur(image: &mut Image, radius: usize) {
+    let (w, h) = (image.width as usize, image.height as usize);
+    let src: Vec<[u32; 4]> = image
         .bgra
         .as_chunks::<4>()
         .0
@@ -82,13 +86,16 @@ pub(super) fn box_blur(i: &mut Image, r: usize) {
     let line = |get: &dyn Fn(usize) -> [u32; 4], n: usize, out: &mut dyn FnMut(usize, [u32; 4])| {
         let mut s = [0u32; 4];
         let at = |k: isize| get(k.clamp(0, n as isize - 1) as usize);
-        for k in -(r as isize)..=r as isize {
+        for k in -(radius as isize)..=radius as isize {
             let v = at(k);
             (0..4).for_each(|c| s[c] += v[c])
         }
         for x in 0..n {
-            out(x, s.map(|v| v / (2 * r as u32 + 1)));
-            let (a, b) = (at(x as isize + r as isize + 1), at(x as isize - r as isize));
+            out(x, s.map(|v| v / (2 * radius as u32 + 1)));
+            let (a, b) = (
+                at(x as isize + radius as isize + 1),
+                at(x as isize - radius as isize),
+            );
             (0..4).for_each(|c| s[c] = s[c] + a[c] - b[c]);
         }
     };
@@ -104,7 +111,7 @@ pub(super) fn box_blur(i: &mut Image, r: usize) {
             c
         })
         .collect();
-    i.bgra.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
+    image.bgra.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
         for (x, p) in row.chunks_exact_mut(4).enumerate() {
             let v = cols[x][y];
             if v[3] > 0 {

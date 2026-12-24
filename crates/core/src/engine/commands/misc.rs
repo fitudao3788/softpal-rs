@@ -2,8 +2,8 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn number_command(&mut self, f: u8) {
-        match f {
+    pub(super) fn number_command(&mut self, function: u8) {
+        match function {
             0 => {
                 let [a, b] = self.args();
                 let n = (b - a + 1).max(1);
@@ -14,12 +14,12 @@ impl Engine {
                 let [a] = self.args();
                 self.ret(a.wrapping_abs())
             }
-            _ => self.unknown_command(0x14, f),
+            _ => self.unknown_command(0x14, function),
         }
     }
 
-    pub(super) fn thread_command(&mut self, f: u8) {
-        match f {
+    pub(super) fn thread_command(&mut self, function: u8) {
+        match function {
             0 => {
                 let [l] = self.args();
                 self.state.thread = Some((l, true))
@@ -31,12 +31,12 @@ impl Engine {
                     t.1 = on != 0
                 }
             }
-            _ => self.unknown_command(0x15, f),
+            _ => self.unknown_command(0x15, function),
         }
     }
 
-    pub(super) fn transition_command(&mut self, f: u8) {
-        match f {
+    pub(super) fn transition_command(&mut self, function: u8) {
+        match function {
             0 => {
                 let [kind, time, click] = self.args();
                 let on =
@@ -49,12 +49,12 @@ impl Engine {
                 self.yielded = true;
             }
             1 => self.flush(),
-            _ => self.unknown_command(0x16, f),
+            _ => self.unknown_command(0x16, function),
         }
     }
 
-    pub(super) fn notice_command(&mut self, f: u8) {
-        match f {
+    pub(super) fn notice_command(&mut self, function: u8) {
+        match function {
             0 => (self.notice_proc, self.notice_new, self.notified) = (self.args::<1>()[0], 0, false),
             1 => {
                 // A collected notice stays readable, like in the original.
@@ -69,7 +69,7 @@ impl Engine {
                 let v = self.notices.get(i as usize).copied().unwrap_or(0);
                 self.ret(v)
             }
-            _ => self.unknown_command(0x17, f),
+            _ => self.unknown_command(0x17, function),
         }
     }
 }

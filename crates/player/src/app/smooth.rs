@@ -7,14 +7,14 @@ impl App {
         let mut f = self.engine.frame();
         let dark = matches!(self.ui.panel(), Some(Panel::Quit | Panel::Message(..)));
         if dark || self.debug.page.is_some() {
-            let mut g = (*f).clone();
+            let mut frame = (*f).clone();
             if let Some(p) = self.debug.page {
-                self.debug.lines = self.engine.draw_inspect(&mut g, p, self.debug.top)
+                self.debug.lines = self.engine.draw_inspect(&mut frame, p, self.debug.top)
             }
             if dark {
-                g.layers.push(Layer::Dim(1))
+                frame.layers.push(Layer::Dim(1))
             }
-            f = Arc::new(g);
+            f = Arc::new(frame);
         }
         let fast = self.rate().is_some();
         match &self.shown {
@@ -42,19 +42,19 @@ impl App {
 
     /// Pictures a second while something moves, if that is more than the game has.
     pub(super) fn rate(&mut self) -> Option<u32> {
-        let v = self.view.as_ref()?;
+        let view = self.view.as_ref()?;
         // The window may have moved to another screen.
         if self
             .refresh
             .1
             .is_none_or(|t| t.elapsed() > Duration::from_secs(1))
         {
-            self.refresh = (v.refresh(), Some(Instant::now()))
+            self.refresh = (view.refresh(), Some(Instant::now()))
         }
         self.settings
             .rate
             .on(self.refresh.0)
-            .filter(|_| v.enlarges_well())
+            .filter(|_| view.enlarges_well())
     }
 
     /// Shows a picture between the last two steps.

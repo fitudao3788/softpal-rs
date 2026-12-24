@@ -34,20 +34,20 @@ impl std::error::Error for Error {}
 
 fn unlz(src: &[u8], size: usize) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(size);
-    let mut p = 0;
+    let mut at = 0;
     let mut ctl = 1u32;
     while out.len() < size {
         if ctl == 1 {
-            ctl = *src.get(p)? as u32 | 0x100;
-            p += 1;
+            ctl = *src.get(at)? as u32 | 0x100;
+            at += 1;
         }
         if ctl & 1 != 0 {
-            let w = u16_at(src, p)? as usize;
-            p += 2;
+            let w = u16_at(src, at)? as usize;
+            at += 2;
             let mut n = w & 7;
             if w & 8 == 0 {
-                n = n << 8 | *src.get(p)? as usize;
-                p += 1;
+                n = n << 8 | *src.get(at)? as usize;
+                at += 1;
             }
             let n = (n + 4).min(size - out.len());
             let start = out.len().checked_sub(w >> 4).filter(|&s| s < out.len())?;
@@ -61,11 +61,11 @@ fn unlz(src: &[u8], size: usize) -> Option<Vec<u8>> {
                 }
             }
         } else {
-            let n = *src.get(p)? as usize;
-            p += 1;
+            let n = *src.get(at)? as usize;
+            at += 1;
             let n2 = n.min(size - out.len());
-            out.extend_from_slice(src.get(p..p + n2)?);
-            p += n;
+            out.extend_from_slice(src.get(at..at + n2)?);
+            at += n;
         }
         ctl >>= 1;
     }
@@ -73,8 +73,8 @@ fn unlz(src: &[u8], size: usize) -> Option<Vec<u8>> {
 }
 
 /// Undoes the per-row delta filters. `data` = one filter byte per row, then pixels.
-fn unfilter(data: &[u8], w: usize, h: usize, px: usize) -> Option<Vec<u8>> {
-    let stride = w * px;
+fn unfilter(data: &[u8], w: usize, h: usize, channels: usize) -> Option<Vec<u8>> {
+    let stride = w * channels;
     let (ctl, src) = data.split_at_checked(h)?;
     let src = src.get(..stride * h)?;
     let mut out = src.to_vec();
@@ -85,8 +85,8 @@ fn unfilter(data: &[u8], w: usize, h: usize, px: usize) -> Option<Vec<u8>> {
         let (prev, cur) = out.split_at_mut(y * stride);
         let cur = &mut cur[..stride];
         if c & 1 != 0 {
-            for i in px..stride {
-                cur[i] = cur[i - px].wrapping_sub(cur[i]);
+            for i in channels..stride {
+                cur[i] = cur[i - channels].wrapping_sub(cur[i]);
             }
         } else {
             let up = prev.get(prev.len().checked_sub(stride)?..)?;
@@ -95,8 +95,8 @@ fn unfilter(data: &[u8], w: usize, h: usize, px: usize) -> Option<Vec<u8>> {
                     *d = u.wrapping_sub(*d);
                 }
             } else {
-                for i in px..stride {
-                    let avg = ((up[i] as u16 + cur[i - px] as u16) >> 1) as u8;
+                for i in channels..stride {
+                    let avg = ((up[i] as u16 + cur[i - channels] as u16) >> 1) as u8;
                     cur[i] = avg.wrapping_sub(cur[i]);
                 }
             }
@@ -109,11 +109,11 @@ fn to_bgra(raw: Vec<u8>, px: usize) -> Vec<u8> {
     if px == 4 {
         return raw;
     }
-    let mut v = Vec::with_capacity(raw.len() / 3 * 4);
+    let mut bytes = Vec::with_capacity(raw.len() / 3 * 4);
     for c in raw.as_chunks::<3>().0 {
-        v.extend_from_slice(&[c[0], c[1], c[2], 255]);
+        bytes.extend_from_slice(&[c[0], c[1], c[2], 255]);
     }
-    v
+    bytes
 }
 
 /// Pictures of method 2: a plane of blue and one of red differences for blocks of 2x2 pixels, then the
@@ -169,63 +169,71 @@ pub fn decode<'a>(b: &[u8], base: &dyn Fn(&str) -> Option<&'a [u8]>) -> Result<I
     decode_depth(b, base, 0)
 }
 
-fn decode_depth<'a>(b: &[u8], base: &dyn Fn(&str) -> Option<&'a [u8]>, depth: u8) -> Result<Image, Error> {
+fn decode_depth<'a>(
+    bytes: &[u8],
+    base: &dyn Fn(&str) -> Option<&'a [u8]>,
+    depth: u8,
+) -> Result<Image, Error> {
     const T: Error = Error::Truncated;
-    if b.starts_with(b"GE ") {
-        let r = |o| u32_at(b, o).ok_or(T);
-        let method = u16_at(b, 0x1c);
+    if bytes.starts_with(b"GE ") {
+        let long = |o| u32_at(bytes, o).ok_or(T);
+        let method = u16_at(bytes, 0x1c);
         if !matches!(method, Some(2 | 3)) {
             return Err(Error::Unsupported("GE method"));
         }
-        let data = unlz(b.get(0x28..).ok_or(T)?, r(0x20)? as usize).ok_or(T)?;
+        let data = unlz(bytes.get(0x28..).ok_or(T)?, long(0x20)? as usize).ok_or(T)?;
         if method == Some(2) {
-            let (width, height) = (r(0xc)?, r(0x10)?);
+            let (width, height) = (long(0xc)?, long(0x10)?);
             let bgra = from_planes(&data, width as usize, height as usize).ok_or(T)?;
             return Ok(Image {
-                x: r(4)? as i32,
-                y: r(8)? as i32,
+                x: long(4)? as i32,
+                y: long(8)? as i32,
                 width,
                 height,
-                canvas: (r(0x14)?, r(0x18)?),
+                canvas: (long(0x14)?, long(0x18)?),
                 alpha: false,
                 bgra,
             });
         }
-        let f = |o| u16_at(&data, o).ok_or(T);
-        let (px, w, h) = (px_size(f(2)?)?, f(4)? as usize, f(6)? as usize);
+        let short = |o| u16_at(&data, o).ok_or(T);
+        let (px, w, h) = (px_size(short(2)?)?, short(4)? as usize, short(6)? as usize);
         let raw = unfilter(&data[8..], w, h, px).ok_or(T)?;
         return Ok(Image {
-            x: r(4)? as i32,
-            y: r(8)? as i32,
+            x: long(4)? as i32,
+            y: long(8)? as i32,
             width: w as u32,
             height: h as u32,
-            canvas: (r(0x14)?, r(0x18)?),
+            canvas: (long(0x14)?, long(0x18)?),
             alpha: px == 4,
             bgra: to_bgra(raw, px),
         });
     }
-    if b.starts_with(b"PGD3") {
-        let f = |o| u16_at(b, o).ok_or(T).map(usize::from);
-        let (x, y, w, h) = (f(4)?, f(6)?, f(8)?, f(10)?);
-        let px = px_size(f(12)? as u16)?;
-        let n = b.get(0xe..0x30).ok_or(T)?;
+    if bytes.starts_with(b"PGD3") {
+        let half = |o| u16_at(bytes, o).ok_or(T).map(usize::from);
+        let (x, y, w, h) = (half(4)?, half(6)?, half(8)?, half(10)?);
+        let pixel_size = px_size(half(12)? as u16)?;
+        let n = bytes.get(0xe..0x30).ok_or(T)?;
         let n = &n[..n.iter().position(|&c| c == 0).unwrap_or(n.len())];
         let name = String::from_utf8_lossy(n).into_owned();
         let src = base(&name)
             .filter(|_| depth < 8)
             .ok_or(Error::MissingBase(name))?;
         let mut img = decode_depth(src, base, depth + 1)?;
-        let data = unlz(b.get(0x38..).ok_or(T)?, u32_at(b, 0x30).ok_or(T)? as usize).ok_or(T)?;
-        let raw = unfilter(&data, w, h, px).ok_or(T)?;
+        let data = unlz(
+            bytes.get(0x38..).ok_or(T)?,
+            u32_at(bytes, 0x30).ok_or(T)? as usize,
+        )
+        .ok_or(T)?;
+        let raw = unfilter(&data, w, h, pixel_size).ok_or(T)?;
         let (iw, ih) = (img.width as usize, img.height as usize);
         if x + w > iw || y + h > ih {
             return Err(Error::Unsupported("difference outside base"));
         }
         if w > 0 {
-            for (row, s) in raw.chunks_exact(w * px).enumerate() {
+            for (row, text) in raw.chunks_exact(w * pixel_size).enumerate() {
                 let o = ((y + row) * iw + x) * 4;
                 let d = &mut img.bgra[o..o + w * 4];
-                for (d, s) in d.chunks_exact_mut(4).zip(s.chunks_exact(px)) {
+                for (d, s) in d.chunks_exact_mut(4).zip(text.chunks_exact(pixel_size)) {
                     d.iter_mut().zip(s).for_each(|(d, s)| *d ^= s);
                 }
             }
@@ -236,41 +244,49 @@ fn decode_depth<'a>(b: &[u8], base: &dyn Fn(&str) -> Option<&'a [u8]>, depth: u8
 }
 
 /// Uncompressed / RLE TGA and 8/24/32-bit BMP, used for masks and fonts.
-pub fn decode_tga(b: &[u8]) -> Result<Image, Error> {
+pub fn decode_tga(bytes: &[u8]) -> Result<Image, Error> {
     const T: Error = Error::Truncated;
-    let w = u16_at(b, 12).ok_or(T)? as usize;
-    let h = u16_at(b, 14).ok_or(T)? as usize;
-    let (kind, bpp, desc) = (b[2], *b.get(16).ok_or(T)?, *b.get(17).ok_or(T)?);
-    let px = bpp as usize / 8;
-    if !matches!((kind, px), (2 | 10, 3 | 4) | (3 | 11, 1)) {
+    let w = u16_at(bytes, 12).ok_or(T)? as usize;
+    let h = u16_at(bytes, 14).ok_or(T)? as usize;
+    let (kind, bpp, desc) = (bytes[2], *bytes.get(16).ok_or(T)?, *bytes.get(17).ok_or(T)?);
+    let pixel_size = bpp as usize / 8;
+    if !matches!((kind, pixel_size), (2 | 10, 3 | 4) | (3 | 11, 1)) {
         return Err(Error::Unsupported("TGA type"));
     }
-    let mut p = 18 + b[0] as usize;
-    let mut raw = Vec::with_capacity(w * h * px);
-    while raw.len() < w * h * px {
+    let mut at = 18 + bytes[0] as usize;
+    let mut raw = Vec::with_capacity(w * h * pixel_size);
+    while raw.len() < w * h * pixel_size {
         if kind < 8 {
-            raw.extend_from_slice(b.get(p..p + w * h * px).ok_or(T)?);
+            raw.extend_from_slice(bytes.get(at..at + w * h * pixel_size).ok_or(T)?);
         } else {
-            let c = *b.get(p).ok_or(T)? as usize;
+            let c = *bytes.get(at).ok_or(T)? as usize;
             let n = (c & 127) + 1;
             if c & 128 != 0 {
-                let v = b.get(p + 1..p + 1 + px).ok_or(T)?;
+                let v = bytes.get(at + 1..at + 1 + pixel_size).ok_or(T)?;
                 (0..n).for_each(|_| raw.extend_from_slice(v));
-                p += 1 + px;
+                at += 1 + pixel_size;
             } else {
-                raw.extend_from_slice(b.get(p + 1..p + 1 + n * px).ok_or(T)?);
-                p += 1 + n * px;
+                raw.extend_from_slice(bytes.get(at + 1..at + 1 + n * pixel_size).ok_or(T)?);
+                at += 1 + n * pixel_size;
             }
         }
     }
-    Ok(assemble(&raw, w, h, px, w * px, desc & 0x20 == 0, None))
+    Ok(assemble(
+        &raw,
+        w,
+        h,
+        pixel_size,
+        w * pixel_size,
+        desc & 0x20 == 0,
+        None,
+    ))
 }
 
 fn assemble(
     raw: &[u8],
     w: usize,
     h: usize,
-    px: usize,
+    pixel_size: usize,
     stride: usize,
     flip: bool,
     pal: Option<&[u8]>,
@@ -278,8 +294,8 @@ fn assemble(
     let mut out = Vec::with_capacity(w * h * 4);
     for y in 0..h {
         let y = if flip { h - 1 - y } else { y };
-        for c in raw[y * stride..][..w * px].chunks_exact(px) {
-            out.extend_from_slice(&match (c, pal) {
+        for chunk in raw[y * stride..][..w * pixel_size].chunks_exact(pixel_size) {
+            out.extend_from_slice(&match (chunk, pal) {
                 (&[i], Some(p)) => [
                     p[i as usize * 4],
                     p[i as usize * 4 + 1],
@@ -299,41 +315,41 @@ fn assemble(
         width,
         height,
         canvas: (width, height),
-        alpha: px == 4,
+        alpha: pixel_size == 4,
         bgra: out,
     }
 }
 
-pub fn decode_bmp(b: &[u8]) -> Result<Image, Error> {
+pub fn decode_bmp(bytes: &[u8]) -> Result<Image, Error> {
     const T: Error = Error::Truncated;
-    let g = |o| u32_at(b, o).ok_or(T);
+    let g = |o| u32_at(bytes, o).ok_or(T);
     let (off, hs) = (g(10)? as usize, g(14)? as usize);
     let (w, h) = (g(18)? as usize, g(22)? as i32);
-    let bpp = u16_at(b, 28).ok_or(T)?;
-    if !b.starts_with(b"BM") || !matches!(bpp, 8 | 24 | 32) || g(30)? != 0 {
+    let bpp = u16_at(bytes, 28).ok_or(T)?;
+    if !bytes.starts_with(b"BM") || !matches!(bpp, 8 | 24 | 32) || g(30)? != 0 {
         return Err(Error::Unsupported("BMP type"));
     }
-    let px = bpp as usize / 8;
-    let (n, stride) = (h.unsigned_abs() as usize, (w * px).next_multiple_of(4));
-    let raw = b.get(off..off + stride * n).ok_or(T)?;
-    let pal = if px == 1 {
-        Some(b.get(14 + hs..14 + hs + 1024).ok_or(T)?)
+    let pixel_size = bpp as usize / 8;
+    let (n, stride) = (h.unsigned_abs() as usize, (w * pixel_size).next_multiple_of(4));
+    let raw = bytes.get(off..off + stride * n).ok_or(T)?;
+    let pal = if pixel_size == 1 {
+        Some(bytes.get(14 + hs..14 + hs + 1024).ok_or(T)?)
     } else {
         None
     };
-    let mut i = assemble(raw, w, n, px, stride, h > 0, pal);
-    i.alpha = false;
-    if px == 4 {
-        i.bgra.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
+    let mut image = assemble(raw, w, n, pixel_size, stride, h > 0, pal);
+    image.alpha = false;
+    if pixel_size == 4 {
+        image.bgra.iter_mut().skip(3).step_by(4).for_each(|a| *a = 255);
     }
-    Ok(i)
+    Ok(image)
 }
 
-pub fn decode_any<'a>(b: &[u8], base: &dyn Fn(&str) -> Option<&'a [u8]>) -> Result<Image, Error> {
-    match b {
-        [b'G', b'E', b' ', ..] | [b'P', b'G', b'D', ..] => decode(b, base),
-        [b'B', b'M', ..] => decode_bmp(b),
-        _ => decode_tga(b),
+pub fn decode_any<'a>(bytes: &[u8], base: &dyn Fn(&str) -> Option<&'a [u8]>) -> Result<Image, Error> {
+    match bytes {
+        [b'G', b'E', b' ', ..] | [b'P', b'G', b'D', ..] => decode(bytes, base),
+        [b'B', b'M', ..] => decode_bmp(bytes),
+        _ => decode_tga(bytes),
     }
 }
 

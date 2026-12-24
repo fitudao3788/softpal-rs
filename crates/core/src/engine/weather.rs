@@ -101,13 +101,13 @@ impl Engine {
     pub(super) fn flakes(&mut self) -> Vec<(i32, Draw)> {
         let now = self.state.now;
         let mut out = vec![];
-        for n in 0..2 {
-            let Some(mut w) = self.state.weather[n].clone() else {
+        for side in 0..2 {
+            let Some(mut w) = self.state.weather[side].clone() else {
                 continue;
             };
             if w.src.is_none() {
                 w.src = self.source(w.args[0]);
-                self.state.weather[n].as_mut().unwrap().src.clone_from(&w.src);
+                self.state.weather[side].as_mut().unwrap().src.clone_from(&w.src);
             }
             let Some(src) = w.src else { continue };
             let Some((cell, sheet)) = self
@@ -123,11 +123,11 @@ impl Engine {
                 .map_or(1.0, |(s, d)| 1.0 - now.saturating_sub(s) as f32 / d.max(1) as f32)
                 .clamp(0.0, 1.0);
             for i in 0..w.args[2] as u64 {
-                let t = now.saturating_sub(w.start);
+                let elapsed = now.saturating_sub(w.start);
                 let (layer, x, y, scale) = flake(
                     w.petals,
                     i,
-                    t,
+                    elapsed,
                     w.args[3],
                     (width() as i32, height() as i32),
                     cell.1,
@@ -136,7 +136,10 @@ impl Engine {
                     continue;
                 }
                 let frame = if w.petals {
-                    ((t / (50 + hash(i, 0, 4) % 50) as u64) as i32 % cols, layer % rows)
+                    (
+                        (elapsed / (50 + hash(i, 0, 4) % 50) as u64) as i32 % cols,
+                        layer % rows,
+                    )
                 } else {
                     (layer % cols, 0)
                 };
@@ -148,7 +151,7 @@ impl Engine {
                 out.push((
                     z,
                     Draw {
-                        id: -1 - (n as i64 * 1000 + i as i64),
+                        id: -1 - (side as i64 * 1000 + i as i64),
                         scale,
                         cell: frame,
                         color: 0xff_ffff | ((alpha * 255.0) as u32) << 24,

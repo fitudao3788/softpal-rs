@@ -94,10 +94,10 @@ impl Gpu {
         let (instance, mut all) = adapters().ok_or("使えるGPUがありません")?;
         let cards: Vec<String> = all.iter().map(|a| short(&a.get_info().name)).collect();
         let at = wish
-            .and_then(|n| {
+            .and_then(|name| {
                 cards
                     .iter()
-                    .position(|c| c.to_lowercase().contains(&n.to_lowercase()))
+                    .position(|c| c.to_lowercase().contains(&name.to_lowercase()))
             })
             .unwrap_or(n);
         if at >= all.len() {
@@ -168,7 +168,7 @@ impl Gpu {
         let (send, coming) = channel();
         let m = maker.clone();
         std::thread::spawn(move || {
-            for p in [
+            for pipe in [
                 Pipe::Plain,
                 Pipe::Turned(0),
                 Pipe::Rule,
@@ -176,7 +176,7 @@ impl Gpu {
                 Pipe::Mosaic,
                 Pipe::Ripple,
             ] {
-                if send.send((p, m.scene(p))).is_err() {
+                if send.send((pipe, m.scene(pipe))).is_err() {
                     return;
                 }
             }
@@ -226,7 +226,7 @@ impl Gpu {
             y: 0,
             row: 0,
         };
-        let g = Self {
+        let gpu = Self {
             info: adapter.get_info(),
             cards,
             instance,
@@ -259,7 +259,7 @@ impl Gpu {
             white,
             canvas,
         };
-        g.check().map(|_| g)
+        gpu.check().map(|_| gpu)
     }
 
     pub fn name(&self) -> String {
@@ -276,7 +276,7 @@ impl Gpu {
         self.flush();
         let mut enc = self.device.create_command_encoder(&Default::default());
         let tex = match size {
-            Some((w, h, s, sharp)) => {
+            Some((w, h, scaler, sharp)) => {
                 let t = texture(
                     &self.device,
                     w,
@@ -284,7 +284,7 @@ impl Gpu {
                     CANVAS,
                     TextureUsages::RENDER_ATTACHMENT | TextureUsages::COPY_SRC,
                 );
-                let fsr = self.fit((w, h), (0, 0, w, h), s, sharp, CANVAS);
+                let fsr = self.fit((w, h), (0, 0, w, h), scaler, sharp, CANVAS);
                 self.enlarge(&mut enc, &t.create_view(&Default::default()), fsr);
                 t
             }
@@ -319,12 +319,13 @@ impl Gpu {
             })
             .map_err(|e| e.to_string())?;
         self.check()?;
-        let d = buf
+        let data = buf
             .slice(..)
             .get_mapped_range()
             .map_err(|e| e.to_string())?
             .to_vec();
-        Ok(d.chunks_exact(row as usize)
+        Ok(data
+            .chunks_exact(row as usize)
             .flat_map(|r| {
                 r[..w as usize * 4]
                     .chunks_exact(4)

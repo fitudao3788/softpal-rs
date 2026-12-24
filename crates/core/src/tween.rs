@@ -46,8 +46,8 @@ fn whole(a: i32, b: i32, t: f32) -> i32 {
 
 impl Motion {
     /// The way from `a` to `b`, the pictures of two successive steps. `None` if nothing moves evenly.
-    pub fn between(&mut self, a: &Arc<Frame>, b: &Frame) -> Option<Tween> {
-        let quads: HashMap<i64, &Quad> = b
+    pub fn between(&mut self, previous: &Arc<Frame>, next: &Frame) -> Option<Tween> {
+        let quads: HashMap<i64, &Quad> = next
             .layers
             .iter()
             .filter_map(|l| {
@@ -59,17 +59,17 @@ impl Motion {
             })
             .collect();
         let before = std::mem::take(&mut self.0);
-        let mut texts = b.layers.iter().filter(|l| matches!(l, Layer::Text { .. }));
+        let mut texts = next.layers.iter().filter(|l| matches!(l, Layer::Text { .. }));
         let mut changes = vec![];
-        for (i, l) in a.layers.iter().enumerate() {
+        for (i, layer) in previous.layers.iter().enumerate() {
             let same = || {
-                b.layers
+                next.layers
                     .iter()
-                    .find(|m| std::mem::discriminant(*m) == std::mem::discriminant(l))
+                    .find(|m| std::mem::discriminant(*m) == std::mem::discriminant(layer))
             };
-            let change = match l {
-                Layer::Quad(p) => quads.get(&p.id).and_then(|q| {
-                    let (from, to) = (place(p), place(q));
+            let change = match layer {
+                Layer::Quad(p) => quads.get(&p.id).and_then(|quad| {
+                    let (from, to) = (place(p), place(quad));
                     let by: [f32; 4] = std::array::from_fn(|i| to[i] - from[i]);
                     if by != [0.0; 4] {
                         self.0.insert(p.id, by);
@@ -77,24 +77,24 @@ impl Motion {
                     let old = before.get(&p.id).copied().unwrap_or_default();
                     let jump =
                         (0..4).any(|i| by[i] != 0.0 && (by[i] - old[i]).abs() > JUMP[i].max(old[i].abs()));
-                    if p.surf != q.surf
-                        || p.blend != q.blend
+                    if p.surf != quad.surf
+                        || p.blend != quad.blend
                         || jump
                         || [0, 8, 16, 24]
                             .iter()
-                            .any(|s| (p.color >> s & 255).abs_diff(q.color >> s & 255) > FLASH)
+                            .any(|s| (p.color >> s & 255).abs_diff(quad.color >> s & 255) > FLASH)
                     {
                         return None;
                     }
                     // The phase of a ripple starts over now and then.
                     let wave = p
                         .wave
-                        .zip(q.wave)
+                        .zip(quad.wave)
                         .filter(|(a, b)| a != b && b[0] >= a[0])
                         .map(|w| w.1);
-                    (by != [0.0; 4] || p.color != q.color || wave.is_some()).then_some(Change::Quad {
+                    (by != [0.0; 4] || p.color != quad.color || wave.is_some()).then_some(Change::Quad {
                         by,
-                        color: q.color,
+                        color: quad.color,
                         wave,
                     })
                 }),
@@ -136,7 +136,7 @@ impl Motion {
             changes.extend(change.map(|c| (i, c)));
         }
         (!changes.is_empty()).then(|| Tween {
-            from: a.clone(),
+            from: previous.clone(),
             changes,
         })
     }
@@ -144,37 +144,38 @@ impl Motion {
 
 impl Tween {
     /// The picture at `t`, 0 being the earlier and 1 the later one.
-    pub fn at(&self, t: f32) -> Frame {
-        let mut f = (*self.from).clone();
+    pub fn at(&self, share: f32) -> Frame {
+        let mut frame = (*self.from).clone();
         for (i, c) in &self.changes {
-            match (&mut f.layers[*i], c) {
-                (Layer::Quad(q), Change::Quad { by, color, wave }) => {
+            match (&mut frame.layers[*i], c) {
+                (Layer::Quad(quad), Change::Quad { by, color, wave }) => {
                     if *by != [0.0; 4] {
-                        (q.x, q.y, q.scale, q.rot) = (
-                            q.x + by[0] * t,
-                            q.y + by[1] * t,
-                            q.scale + by[2] * t,
-                            q.rot + by[3] * t,
+                        (quad.x, quad.y, quad.scale, quad.rot) = (
+                            quad.x + by[0] * share,
+                            quad.y + by[1] * share,
+                            quad.scale + by[2] * share,
+                            quad.rot + by[3] * share,
                         );
-                        q.fine = true;
+                        quad.fine = true;
                     }
-                    q.color = [24, 16, 8, 0].iter().fold(0, |o, s| {
-                        o | (whole((q.color >> s & 255) as i32, (color >> s & 255) as i32, t) as u32) << s
+                    quad.color = [24, 16, 8, 0].iter().fold(0, |o, s| {
+                        o | (whole((quad.color >> s & 255) as i32, (color >> s & 255) as i32, share) as u32)
+                            << s
                     });
-                    if let (Some(a), Some(b)) = (&mut q.wave, wave) {
-                        *a = mix3(*a, *b, t)
+                    if let (Some(a), Some(b)) = (&mut quad.wave, wave) {
+                        *a = mix3(*a, *b, share)
                     }
                 }
-                (Layer::Text { reveal: Some(r), .. }, Change::Number(n)) => r.at = whole(r.at, *n, t),
+                (Layer::Text { reveal: Some(r), .. }, Change::Number(n)) => r.at = whole(r.at, *n, share),
                 (Layer::Fade(_, x) | Layer::Rule(_, _, x) | Layer::Fill(_, x), Change::Number(n)) => {
-                    *x = whole(*x as i32, *n, t) as u32
+                    *x = whole(*x as i32, *n, share) as u32
                 }
-                (Layer::ClosingBox(_, x), Change::Size(n)) => *x = mix(*x, *n, t),
-                (Layer::Ripple(x), Change::Ripple(n)) => *x = mix3(*x, *n, t),
+                (Layer::ClosingBox(_, x), Change::Size(n)) => *x = mix(*x, *n, share),
+                (Layer::Ripple(x), Change::Ripple(n)) => *x = mix3(*x, *n, share),
                 _ => {}
             }
         }
-        f
+        frame
     }
     /// The longest way that a picture goes, in pixels.
     pub fn longest(&self) -> (f32, i64) {

@@ -2,19 +2,19 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn music_command(&mut self, f: u8) {
+    pub(super) fn music_command(&mut self, function: u8) {
         let now = self.state.now;
-        match f {
+        match function {
             0 => {
                 let [ch, file, flags, fade, a, b, c] = self.args();
                 self.mark(file);
-                let n = self.name(file);
+                let voice_name = self.name(file);
                 self.stop(Bus::Bgm, ch, fade);
                 let fade = self.fade(Bus::Bgm, flags, fade);
                 self.play(
                     Bus::Bgm,
                     ch.max(0),
-                    &n,
+                    &voice_name,
                     Playing {
                         file,
                         flags,
@@ -36,14 +36,14 @@ impl Engine {
             }
             8 => {
                 let [dst] = self.args();
-                let n = self
+                let name = self
                     .state
                     .sounds
                     .iter()
                     .find(|(k, _)| k.0 == Bus::Bgm)
                     .map(|(_, p)| p.name.trim_end_matches(".OGG").to_string());
-                self.set_string(dst, n.clone().unwrap_or_default().into_bytes());
-                self.ret(n.is_some() as i32)
+                self.set_string(dst, name.clone().unwrap_or_default().into_bytes());
+                self.ret(name.is_some() as i32)
             }
             0xb => self.set_volume(MASTER),
             0xc => self.get_volume(MASTER),
@@ -54,7 +54,7 @@ impl Engine {
             }
             0xd | 0xe => {
                 let [muted] = self.args();
-                self.system.audible[if f == 0xd { MASTER } else { BGM }] = (muted == 0) as i32;
+                self.system.audible[if function == 0xd { MASTER } else { BGM }] = (muted == 0) as i32;
                 self.push_volumes()
             }
             0xf => {
@@ -106,12 +106,12 @@ impl Engine {
                     ms,
                 );
             }
-            _ => self.unknown_command(4, f),
+            _ => self.unknown_command(4, function),
         }
     }
 
-    pub(super) fn sound_effect_command(&mut self, f: u8) {
-        match f {
+    pub(super) fn sound_effect_command(&mut self, function: u8) {
+        match function {
             0xe => {
                 let [m, k] = self.args();
                 self.system.audible[SE + k.clamp(0, 2) as usize] = (m == 0) as i32;
@@ -119,8 +119,8 @@ impl Engine {
             }
             0 => {
                 let [file, ch, kind] = self.args();
-                let n = self.name(file);
-                self.state.loaded.insert(ch, (file, n, kind));
+                let voice_name = self.name(file);
+                self.state.loaded.insert(ch, (file, voice_name, kind));
             }
             1 => {
                 let [ch, flags, fade] = self.args();
@@ -135,7 +135,7 @@ impl Engine {
             2 => {
                 let [ch, file, flags, fade, kind] = self.args();
                 self.mark(file);
-                let n = self.name(file);
+                let name = self.name(file);
                 // A given channel falls silent even if the new effect is skipped.
                 let ch = if ch == -1 {
                     self.free_channel(Bus::Se, 16)
@@ -143,7 +143,7 @@ impl Engine {
                     self.stop(Bus::Se, ch, 0);
                     ch
                 };
-                self.effect(ch, file, &n, flags, fade, kind);
+                self.effect(ch, file, &name, flags, fade, kind);
                 self.ret(ch)
             }
             3 => {
@@ -205,15 +205,15 @@ impl Engine {
                 let v = self.ext.effects.get(&i).map_or(-1, |e| e.0 as i32);
                 self.ret(v)
             }
-            _ => self.unknown_command(5, f),
+            _ => self.unknown_command(5, function),
         }
     }
 
-    pub(super) fn voice_command(&mut self, f: u8) {
-        match f {
+    pub(super) fn voice_command(&mut self, function: u8) {
+        match function {
             0x14 | 0x18 => {
                 let [muted] = self.args();
-                self.system.audible[if f == 0x18 { VOICE } else { BGV }] = (muted == 0) as i32;
+                self.system.audible[if function == 0x18 { VOICE } else { BGV }] = (muted == 0) as i32;
                 self.push_volumes()
             }
             4 => {
@@ -258,7 +258,7 @@ impl Engine {
             8 => {
                 let [ch, file, flags, fade] = self.args();
                 self.mark(file);
-                let n = self.name(file);
+                let voice_name = self.name(file);
                 let ch = if ch == -1 {
                     self.free_channel(Bus::Bgv, 8)
                 } else {
@@ -272,7 +272,7 @@ impl Engine {
                 self.play(
                     Bus::Bgv,
                     ch,
-                    &n,
+                    &voice_name,
                     Playing {
                         file,
                         flags,
@@ -360,7 +360,7 @@ impl Engine {
                 let [ch] = self.args();
                 self.stop(Bus::Voice, ch, 0)
             }
-            _ => self.unknown_command(0xd, f),
+            _ => self.unknown_command(0xd, function),
         }
     }
 }

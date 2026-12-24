@@ -2,8 +2,8 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn history_command(&mut self, f: u8) {
-        match f {
+    pub(super) fn history_command(&mut self, function: u8) {
+        match function {
             0 => {
                 self.state.hist = self.args();
                 self.state.hist_rect = [0, 0, width() as i32, height() as i32];
@@ -18,11 +18,11 @@ impl Engine {
             4 => {
                 let [p] = self.args();
                 let n = self.history.len();
-                if let Some(v) = &mut self.hist_view
+                if let Some(view) = &mut self.hist_view
                     && p >= 0
                     && p as usize <= n
                 {
-                    v.pos = p as usize
+                    view.pos = p as usize
                 }
             }
             5 => {
@@ -48,7 +48,7 @@ impl Engine {
                 let [f] = self.args();
                 self.state.hist_icon = f
             }
-            _ => self.unknown_command(0xe, f),
+            _ => self.unknown_command(0xe, function),
         }
     }
 }

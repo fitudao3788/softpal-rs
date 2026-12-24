@@ -29,28 +29,30 @@ fn main() {
 type R = Result<(), Box<dyn std::error::Error>>;
 
 fn verify(dir: &Path) -> R {
-    let a = Assets::open(dir)?;
-    let t = Tables::load(&a)?;
+    let assets = Assets::open(dir)?;
+    let tables = Tables::load(&assets)?;
     println!(
         "script {} words, entry {}, files {}, labels {}",
-        t.code.len(),
-        t.entry(),
-        (t.files.len() - 16) / 32,
-        t.points.len() - 4
+        tables.code.len(),
+        tables.entry(),
+        (tables.files.len() - 16) / 32,
+        tables.points.len() - 4
     );
     let mut bad = 0;
-    for (name, p) in a.archives() {
+    for (name, pac) in assets.archives() {
         let start = Instant::now();
-        let imgs: Vec<&str> = p
+        let imgs: Vec<&str> = pac
             .names()
             .filter(|n| [".PGD", ".TGA", ".BMP"].iter().any(|x| n.ends_with(x)))
             .collect();
         let (px, errs) = imgs
             .par_iter()
-            .map(|n| match pgd::decode_any(p.get(n).unwrap(), &|b| a.get(b)) {
-                Ok(i) => (i.bgra.len() as u64, vec![]),
-                Err(e) => (0, vec![format!("{n}: {e}")]),
-            })
+            .map(
+                |n| match pgd::decode_any(pac.get(n).unwrap(), &|b| assets.get(b)) {
+                    Ok(image) => (image.bgra.len() as u64, vec![]),
+                    Err(error) => (0, vec![format!("{n}: {error}")]),
+                },
+            )
             .reduce(
                 || (0, vec![]),
                 |mut x, mut y| {
@@ -60,7 +62,7 @@ fn verify(dir: &Path) -> R {
             );
         println!(
             "{name:8} {:6} entries {:5} images {:7} MB decoded in {:?}, {} failed",
-            p.names().count(),
+            pac.names().count(),
             imgs.len(),
             px >> 20,
             start.elapsed(),
@@ -79,47 +81,47 @@ fn verify(dir: &Path) -> R {
 fn png_out(dir: &Path, name: &str, out: &Path) -> R {
     let a = Assets::open(dir)?;
     let (_, d) = a.find(name, &["PGD", "TGA", "BMP"]).ok_or("not found")?;
-    let i = pgd::decode_any(d, &|b| a.get(b))?;
+    let image = pgd::decode_any(d, &|b| a.get(b))?;
     let mut e = png::Encoder::new(
         std::io::BufWriter::new(std::fs::File::create(out)?),
-        i.width,
-        i.height,
+        image.width,
+        image.height,
     );
     e.set_color(png::ColorType::Rgba);
-    let mut rgba = i.bgra;
+    let mut rgba = image.bgra;
     rgba.chunks_exact_mut(4).for_each(|c| c.swap(0, 2));
     e.write_header()?.write_image_data(&rgba)?;
     Ok(())
 }
 
 /// Decodes a movie as fast as possible and optionally writes raw 4:2:0 pictures.
-fn movie(p: &Path, out: Option<&String>) -> Result<(), Box<dyn std::error::Error>> {
+fn movie(path: &Path, out: Option<&String>) -> Result<(), Box<dyn std::error::Error>> {
     use std::io::Write;
-    let input = softpal_core::movie::MovieInput::file(p.to_path_buf())?;
-    let mut v = softpal_core::mpeg::Video::new(input.open()?);
-    let mut o = out
+    let input = softpal_core::movie::MovieInput::file(path.to_path_buf())?;
+    let mut video = softpal_core::mpeg::Video::new(input.open()?);
+    let mut sink = out
         .map(std::fs::File::create)
         .transpose()?
         .map(std::io::BufWriter::new);
     let (mut n, t) = (0, std::time::Instant::now());
-    while let Some(p) = v.next_picture() {
+    while let Some(picture) = video.next_picture() {
         n += 1;
-        let Some(o) = &mut o else {
-            p.to_bgrx(width() as usize, height() as usize);
+        let Some(o) = &mut sink else {
+            picture.to_bgrx(width() as usize, height() as usize);
             continue;
         };
-        for (i, d) in p.planes.iter().enumerate() {
+        for (i, d) in picture.planes.iter().enumerate() {
             let k = (i > 0) as usize;
-            for l in d.chunks_exact(p.stride >> k).take(p.height >> k) {
-                o.write_all(&l[..p.width >> k])?
+            for l in d.chunks_exact(picture.stride >> k).take(picture.height >> k) {
+                o.write_all(&l[..picture.width >> k])?
             }
         }
     }
     let s = t.elapsed().as_secs_f64();
     println!(
         "{:?} {} fps: {n} pictures in {s:.2} s ({:.0}/s), {} bytes of audio",
-        v.size,
-        v.rate as f64 / 1000.0,
+        video.size,
+        video.rate as f64 / 1000.0,
         n as f64 / s,
         input.audio()?.len()
     );

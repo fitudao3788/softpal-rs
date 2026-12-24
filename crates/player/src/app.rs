@@ -273,7 +273,7 @@ impl ApplicationHandler for App {
 
 impl App {
     pub(super) fn frame(&mut self, el: &ActiveEventLoop) {
-        let t = Instant::now();
+        let started = Instant::now();
         let Some(v) = &mut self.view else { return };
         match v.ready(&self.context) {
             Ok(true) => {
@@ -288,7 +288,7 @@ impl App {
             }
             // The game waits meanwhile.
             Ok(false) => {
-                self.ticked = t;
+                self.ticked = started;
                 return;
             }
             Err(e) => {
@@ -296,7 +296,7 @@ impl App {
                 return el.exit();
             }
         }
-        let passed = t - std::mem::replace(&mut self.ticked, t);
+        let passed = started - std::mem::replace(&mut self.ticked, started);
         self.run_todo(el);
         self.settle(el);
         if self.quit
@@ -329,7 +329,7 @@ impl App {
             // Only the debug view reacts.
             return self.show();
         }
-        self.step = (t, passed);
+        self.step = (started, passed);
         self.clock += if self.debug.paused { FRAME } else { passed };
         let now = self.clock.as_millis() as u64;
         let held = Input {
@@ -348,15 +348,15 @@ impl App {
         }
         self.engine.tick(now, input);
         self.take_events(el);
-        if let Some(a) = &mut self.audio {
-            a.update()
+        if let Some(audio) = &mut self.audio {
+            audio.update()
         }
         if let Some(f) = &self.engine.fault
             && self.opt.exit_after.is_none()
         {
-            let m = format!("スクリプトの実行を続けられません: {f}");
-            eprintln!("{m}");
-            self.ui.open(Panel::Message(m, true));
+            let message = format!("スクリプトの実行を続けられません: {f}");
+            eprintln!("{message}");
+            self.ui.open(Panel::Message(message, true));
         } else if self.engine.finished() {
             return el.exit();
         }
@@ -370,14 +370,14 @@ impl App {
             w.set_cursor_visible(!hide);
         }
         self.frames += 1;
-        self.busy += t.elapsed();
-        self.worst = self.worst.max(t.elapsed());
+        self.busy += started.elapsed();
+        self.worst = self.worst.max(started.elapsed());
     }
 
     /// Does what the game asked for.
     pub(super) fn take_events(&mut self, el: &ActiveEventLoop) {
-        for e in std::mem::take(&mut self.engine.events) {
-            match e {
+        for event in std::mem::take(&mut self.engine.events) {
+            match event {
                 // A script that did not know the state of the window switches the wrong way, so it is told once more.
                 Event::Fullscreen(on) if self.wish.take().is_some_and(|w| w != on) => {
                     self.engine.toggle_screen(on);
@@ -440,8 +440,8 @@ impl App {
                     }
                 }
                 e => {
-                    if let Some(a) = &mut self.audio {
-                        a.handle(e, &self.engine.assets)
+                    if let Some(audio) = &mut self.audio {
+                        audio.handle(e, &self.engine.assets)
                     }
                 }
             }
@@ -482,15 +482,15 @@ impl App {
     }
 
     /// Keys of the debug view. Returns false for all others.
-    pub(super) fn debug_key(&mut self, k: KeyCode) -> bool {
+    pub(super) fn debug_key(&mut self, key: KeyCode) -> bool {
         let (d, n) = (&mut self.debug, PAGES.len());
-        match k {
+        match key {
             KeyCode::Insert => {
                 d.page = if d.page.is_some() { None } else { Some(d.last) };
                 self.dirty = true
             }
             KeyCode::Home | KeyCode::End if d.page.is_some() => {
-                d.last = (d.last + if k == KeyCode::End { 1 } else { n - 1 }) % n;
+                d.last = (d.last + if key == KeyCode::End { 1 } else { n - 1 }) % n;
                 (d.page, d.top) = (Some(d.last), 0);
             }
             KeyCode::PageUp => d.top = d.top.saturating_sub(20),

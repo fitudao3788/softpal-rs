@@ -26,77 +26,84 @@ fn memory(v: impl Iterator<Item = (usize, i32)>) -> Vec<String> {
 
 impl Engine {
     pub fn inspect(&self, page: usize) -> Vec<String> {
-        let s = &self.state;
+        let state = &self.state;
         match page {
             0 => {
                 let sys = &self.system;
-                let mut v = vec![
-                    format!("time {} ms   screen {}x{}", s.now, width(), height()),
-                    format!("pc {} (0x{:x})   block {:?}", s.vm.pc, s.vm.pc * 4, s.block),
+                let mut lines = vec![
+                    format!("time {} ms   screen {}x{}", state.now, width(), height()),
+                    format!(
+                        "pc {} (0x{:x})   block {:?}",
+                        state.vm.pc,
+                        state.vm.pc * 4,
+                        state.block
+                    ),
                     format!(
                         "skip {} auto {} scene skip {:?} hidden saves {}",
-                        self.skip, self.auto, s.scene_skip, s.no_save
+                        self.skip, self.auto, state.scene_skip, state.no_save
                     ),
-                    format!("text {:?}", sjis(&s.text.body)),
+                    format!("text {:?}", sjis(&state.text.body)),
                     format!(
                         "name {:?} voice {:?} novel mode {}",
-                        sjis(&s.text.name),
-                        s.text.voice,
-                        s.text.novel
+                        sjis(&state.text.name),
+                        state.text.voice,
+                        state.text.novel
                     ),
                     format!(
                         "font {} effect {} size {}",
-                        s.font_type, s.font_effect, s.font_size
+                        state.font_type, state.font_effect, state.font_size
                     ),
                     format!("volumes {:?} audible {:?}", sys.volumes, sys.audible),
                     format!(
                         "title {:?}",
-                        if s.title > 0 {
-                            sjis(&self.text(s.title))
+                        if state.title > 0 {
+                            sjis(&self.text(state.title))
                         } else {
                             String::new()
                         }
                     ),
                     format!(
                         "actions {:?} (current {})",
-                        s.actions.iter().map(|a| a.mode).collect::<Vec<_>>(),
-                        s.action_cur
+                        state.actions.iter().map(|a| a.mode).collect::<Vec<_>>(),
+                        state.action_cur
                     ),
                     format!(
                         "timers {:?} thread {:?} shortcuts {}",
-                        s.timers,
-                        s.thread,
-                        s.sys_btn.len()
+                        state.timers,
+                        state.thread,
+                        state.sys_btn.len()
                     ),
-                    format!("stack {:?}", &s.vm.stack()[..s.vm.sp.min(16)]),
+                    format!("stack {:?}", &state.vm.stack()[..state.vm.sp.min(16)]),
                 ];
-                v.extend(
-                    s.vm.frames
+                lines.extend(
+                    state
+                        .vm
+                        .frames
                         .iter()
                         .rev()
                         .take(16)
                         .map(|f| format!("  called from {} {:?} {:?}", f.pc, f.kind, f.block)),
                 );
-                v.extend(self.unimplemented.iter().map(|((c, f), n)| {
+                lines.extend(self.unimplemented.iter().map(|((c, f), n)| {
                     format!("unknown command {c:x}:{f:x} {} x{n}", self.syscall_name(*c, *f))
                 }));
-                v
+                lines
             }
             1 => self.sprite_list(),
             2 => self.button_list(),
             3 => {
-                let mut v: Vec<String> = s
+                let mut v: Vec<String> = state
                     .sounds
                     .iter()
-                    .map(|((b, c), p)| {
+                    .map(|((b, c), playing)| {
                         format!(
                             "{b:?} {c}: {} volume {} pan {} {}{}{}",
-                            p.name,
-                            p.volume,
-                            p.pan,
-                            if p.looped { "looped " } else { "" },
-                            if p.paused { "paused " } else { "" },
-                            if !p.looped && p.until <= s.now {
+                            playing.name,
+                            playing.volume,
+                            playing.pan,
+                            if playing.looped { "looped " } else { "" },
+                            if playing.paused { "paused " } else { "" },
+                            if !playing.looped && playing.until <= state.now {
                                 "ended"
                             } else {
                                 ""
@@ -108,9 +115,9 @@ impl Engine {
                 v.extend(self.movies.keys().map(|k| format!("movie {k}")));
                 v
             }
-            4 => memory(s.vm.globals().iter().copied().enumerate()),
-            5 => memory(s.vm.work_mem().iter().copied().enumerate()),
-            6 => memory((0..4096).map(|i| (i as usize, s.vm.array_get(i)))),
+            4 => memory(state.vm.globals().iter().copied().enumerate()),
+            5 => memory(state.vm.work_mem().iter().copied().enumerate()),
+            6 => memory((0..4096).map(|i| (i as usize, state.vm.array_get(i)))),
             7 => self
                 .history
                 .iter()

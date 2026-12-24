@@ -58,9 +58,9 @@ pub struct Fonts {
     version: u8,
 }
 impl Fonts {
-    pub fn load(&mut self, a: &Assets, name: &str) -> bool {
+    pub fn load(&mut self, assets: &Assets, name: &str) -> bool {
         let n = format!("{name}.DAT");
-        let ok = a.get(&n).and_then(Font::packed).is_some();
+        let ok = assets.get(&n).and_then(Font::packed).is_some();
         if ok {
             self.packed = Some(n);
             self.version = self.version.wrapping_add(8)
@@ -89,14 +89,14 @@ impl Fonts {
                 ascent: EM * 55 / 64,
             })
         };
-        let mut f = if (0..4).contains(&kind) {
+        let mut font = if (0..4).contains(&kind) {
             outline(kind).or_else(packed)
         } else {
             packed().or_else(|| outline(0))
         }?;
-        f.symbols = self.symbols.as_ref();
-        f.id |= self.version;
-        Some(f)
+        font.symbols = self.symbols.as_ref();
+        font.id |= self.version;
+        Some(font)
     }
 }
 
@@ -131,8 +131,8 @@ impl<'a> Font<'a> {
             return None;
         }
         let o = u32_at(data, i * 4).filter(|&o| o != 0)? as usize;
-        let g = |k: usize| u32_at(data, o + k * 4).map(|v| v as i32);
-        let (w, h, size) = (g(0)?, g(1)?, g(5)? as usize);
+        let field = |k: usize| u32_at(data, o + k * 4).map(|v| v as i32);
+        let (w, h, size) = (field(0)?, field(1)?, field(5)? as usize);
         if !(0..512).contains(&w) || !(0..512).contains(&h) {
             return None;
         }
@@ -142,9 +142,9 @@ impl<'a> Font<'a> {
         Some(Glyph {
             w,
             h,
-            x: g(2)?,
-            y: g(3)?,
-            advance: g(4)? & 0xffff,
+            x: field(2)?,
+            y: field(3)?,
+            advance: field(4)? & 0xffff,
             stride,
             bits: Bits::Slice(bits),
         })
@@ -190,20 +190,20 @@ struct Symbols {
     bits: Arc<[u8]>,
 }
 impl Symbols {
-    fn parse(d: &[u8]) -> Option<Self> {
-        let w16 = |o: usize| crate::pac::u16_at(d, o).map(|v| v as usize);
-        if d.get(2) != Some(&3) || d.get(16) != Some(&8) {
+    fn parse(data: &[u8]) -> Option<Self> {
+        let w16 = |o: usize| crate::pac::u16_at(data, o).map(|v| v as usize);
+        if data.get(2) != Some(&3) || data.get(16) != Some(&8) {
             return None;
         }
-        let (w, h, at) = (w16(12)?, w16(14)?, 18 + d[0] as usize);
+        let (w, h, at) = (w16(12)?, w16(14)?, 18 + data[0] as usize);
         if h == 0 || w < h {
             return None;
         }
-        let px = d.get(at..at + w * h)?;
-        let rows: Vec<&[u8]> = if d[17] & 0x20 != 0 {
-            px.chunks_exact(w).collect()
+        let pixels = data.get(at..at + w * h)?;
+        let rows: Vec<&[u8]> = if data[17] & 0x20 != 0 {
+            pixels.chunks_exact(w).collect()
         } else {
-            px.chunks_exact(w).rev().collect()
+            pixels.chunks_exact(w).rev().collect()
         };
         Some(Self {
             size: h,
@@ -330,17 +330,17 @@ pub fn warm_up() {
 }
 
 struct Pen {
-    r: ab_glyph_rasterizer::Rasterizer,
-    sx: f32,
-    sy: f32,
-    ox: f32,
-    oy: f32,
+    raster: ab_glyph_rasterizer::Rasterizer,
+    scale_x: f32,
+    scale_y: f32,
+    origin_x: f32,
+    origin_y: f32,
     at: ab_glyph_rasterizer::Point,
     first: ab_glyph_rasterizer::Point,
 }
 impl Pen {
     fn p(&self, x: f32, y: f32) -> ab_glyph_rasterizer::Point {
-        ab_glyph_rasterizer::point(x * self.sx - self.ox, self.oy - y * self.sy)
+        ab_glyph_rasterizer::point(x * self.scale_x - self.origin_x, self.origin_y - y * self.scale_y)
     }
 }
 impl ttf_parser::OutlineBuilder for Pen {
@@ -350,21 +350,21 @@ impl ttf_parser::OutlineBuilder for Pen {
     }
     fn line_to(&mut self, x: f32, y: f32) {
         let p = self.p(x, y);
-        self.r.draw_line(self.at, p);
+        self.raster.draw_line(self.at, p);
         self.at = p
     }
     fn quad_to(&mut self, a: f32, b: f32, x: f32, y: f32) {
         let p = self.p(x, y);
-        self.r.draw_quad(self.at, self.p(a, b), p);
+        self.raster.draw_quad(self.at, self.p(a, b), p);
         self.at = p
     }
     fn curve_to(&mut self, a: f32, b: f32, c: f32, d: f32, x: f32, y: f32) {
         let p = self.p(x, y);
-        self.r.draw_cubic(self.at, self.p(a, b), self.p(c, d), p);
+        self.raster.draw_cubic(self.at, self.p(a, b), self.p(c, d), p);
         self.at = p
     }
     fn close(&mut self) {
-        self.r.draw_line(self.at, self.first);
+        self.raster.draw_line(self.at, self.first);
         self.at = self.first
     }
 }
@@ -384,30 +384,30 @@ impl Outline {
         })
     }
     fn raster(&self, code: u16) -> Option<Raster> {
-        let f = ttf_parser::Face::parse(&self.data, self.index).ok()?;
+        let face = ttf_parser::Face::parse(&self.data, self.index).ok()?;
         let b = code.to_be_bytes();
         let c = encoding_rs::SHIFT_JIS
             .decode_without_bom_handling(if code > 0xff { &b } else { &b[1..] })
             .0
             .chars()
             .next()?;
-        let id = f.glyph_index(c)?;
-        let k = EM as f32 / f.units_per_em() as f32;
+        let id = face.glyph_index(c)?;
+        let scale = EM as f32 / face.units_per_em() as f32;
         // The original asks for an average width of half the height, which widens the proportional fonts.
-        let average = f
+        let average = face
             .raw_face()
             .table(ttf_parser::Tag::from_bytes(b"OS/2"))
             .and_then(|t| Some(i16::from_be_bytes(t.get(2..4)?.try_into().ok()?)))
             .filter(|w| *w > 0);
         let wide = if self.kind >= 2 {
             average.map_or(1.0, |w| {
-                (f.units_per_em() as f32 / 2.0 / w as f32).clamp(1.0, 1.25)
+                (face.units_per_em() as f32 / 2.0 / w as f32).clamp(1.0, 1.25)
             })
         } else {
             1.0
         };
-        let sx = k * wide;
-        let natural = f.glyph_hor_advance(id)? as f32 * sx;
+        let sx = scale * wide;
+        let natural = face.glyph_hor_advance(id)? as f32 * sx;
         // Types 0 and 1 are fixed pitch, whatever font stands in for them.
         let advance = if self.kind < 2 {
             if code > 0xff { EM } else { EM / 2 }
@@ -419,7 +419,7 @@ impl Outline {
         } else {
             0.0
         };
-        let Some(bb) = f.glyph_bounding_box(id) else {
+        let Some(bb) = face.glyph_bounding_box(id) else {
             return Some(Raster {
                 w: 0,
                 h: 0,
@@ -430,7 +430,10 @@ impl Outline {
             });
         };
         let (x0, x1) = ((bb.x_min as f32 * sx).floor(), (bb.x_max as f32 * sx).ceil());
-        let (y0, y1) = ((bb.y_min as f32 * k).floor(), (bb.y_max as f32 * k).ceil());
+        let (y0, y1) = (
+            (bb.y_min as f32 * scale).floor(),
+            (bb.y_max as f32 * scale).ceil(),
+        );
         // Mincho is requested bold, which Windows does by drawing it twice.
         let bold = if self.kind == 1 { 2 } else { 0 };
         let (w, h) = ((x1 - x0) as usize + 1, (y1 - y0) as usize + 1);
@@ -439,19 +442,19 @@ impl Outline {
         }
         let zero = ab_glyph_rasterizer::point(0.0, 0.0);
         let mut pen = Pen {
-            r: ab_glyph_rasterizer::Rasterizer::new(w, h),
-            sx,
-            sy: k,
-            ox: x0,
-            oy: y1,
+            raster: ab_glyph_rasterizer::Rasterizer::new(w, h),
+            scale_x: sx,
+            scale_y: scale,
+            origin_x: x0,
+            origin_y: y1,
             at: zero,
             first: zero,
         };
-        f.outline_glyph(id, &mut pen)?;
-        let mut a = vec![0u8; (w + bold) * h];
-        pen.r.for_each_pixel_2d(|x, y, v| {
+        face.outline_glyph(id, &mut pen)?;
+        let mut alpha = vec![0u8; (w + bold) * h];
+        pen.raster.for_each_pixel_2d(|x, y, v| {
             for s in 0..=bold {
-                let d = &mut a[y as usize * (w + bold) + x as usize + s];
+                let d = &mut alpha[y as usize * (w + bold) + x as usize + s];
                 *d = (*d).max((v * 64.0).round().clamp(0.0, 64.0) as u8);
             }
         });
@@ -461,7 +464,7 @@ impl Outline {
             x: (x0 + shift) as i32,
             y: y1 as i32,
             advance,
-            bits: a.into(),
+            bits: alpha.into(),
         })
     }
 }
@@ -481,15 +484,15 @@ pub struct Placed {
 }
 
 /// Iterates over Shift_JIS characters as 16-bit codes.
-pub fn codes(s: &[u8]) -> impl Iterator<Item = u16> + '_ {
+pub fn codes(text: &[u8]) -> impl Iterator<Item = u16> + '_ {
     let mut i = 0;
     std::iter::from_fn(move || {
-        let c = *s.get(i)?;
-        let dbl = i + 1 < s.len()
-            && (matches!(c, 0x81..=0x9f | 0xe0..=0xfc) || c == b'%' && s[i + 1].is_ascii_digit());
+        let c = *text.get(i)?;
+        let dbl = i + 1 < text.len()
+            && (matches!(c, 0x81..=0x9f | 0xe0..=0xfc) || c == b'%' && text[i + 1].is_ascii_digit());
         i += 1 + dbl as usize;
         Some(if dbl {
-            (c as u16) << 8 | s[i - 1] as u16
+            (c as u16) << 8 | text[i - 1] as u16
         } else {
             c as u16
         })
@@ -532,14 +535,14 @@ pub struct Flow {
 /// may stick out, and characters that must not begin a line are let through a little longer. Tags: `<br>`,
 /// `<s N>`/`</s>` size, `<r ruby>`/`</r>`, `<c#fill,#outline>`/`</c>`, `<center>` and `<reset>`.
 /// A `width` or `height` of 0 is unlimited.
-pub fn layout(f: &Font, text: &[u8], size: f32, width: i32, height: i32, gap: i32) -> Flow {
+pub fn layout(font: &Font, text: &[u8], size: f32, width: i32, height: i32, gap: i32) -> Flow {
     let base = size as i32;
     let (first, top) = if gap > 0 {
         (base + 3 + gap, gap + 1)
     } else {
         (base + 2, 0)
     };
-    let mut o = Flow {
+    let mut flow = Flow {
         step: first,
         ..Default::default()
     };
@@ -555,12 +558,12 @@ pub fn layout(f: &Font, text: &[u8], size: f32, width: i32, height: i32, gap: i3
                 b"br" | b"BR" => {
                     y += step;
                     x = 0;
-                    o.length += (width - y).max(0)
+                    flow.length += (width - y).max(0)
                 }
                 b"center" => {
                     let w = measure(&text[i..], width, base);
                     x = (width - w) >> 1;
-                    o.length += x;
+                    flow.length += x;
                     y = if height > 0 {
                         ((height - step) >> 1) - gap - top
                     } else {
@@ -581,13 +584,13 @@ pub fn layout(f: &Font, text: &[u8], size: f32, width: i32, height: i32, gap: i3
                     if width > 0 && x + wide > width {
                         y += step;
                         x = 0;
-                        o.length += wide
+                        flow.length += wide
                     }
                     let below = text[i..].windows(3).position(|w| w == b"</r").unwrap_or(0) as i32 / 2 * cur;
                     let mut at = x + ((below - wide) >> 1).max(0);
                     if gap > 0 {
                         for c in codes(ruby) {
-                            o.glyphs.push(Placed {
+                            flow.glyphs.push(Placed {
                                 code: c,
                                 x: at as f32,
                                 y: y as f32,
@@ -596,7 +599,7 @@ pub fn layout(f: &Font, text: &[u8], size: f32, width: i32, height: i32, gap: i3
                                 edge,
                                 ruby: true,
                             });
-                            at += f.step(c, gap);
+                            at += font.step(c, gap);
                         }
                     }
                 }
@@ -615,29 +618,33 @@ pub fn layout(f: &Font, text: &[u8], size: f32, width: i32, height: i32, gap: i3
             }
             continue;
         }
-        let c = codes(&text[i..]).next().unwrap();
-        i += if c > 0xff { 2 } else { 1 };
-        if c == b'\n' as u16 {
+        let code = codes(&text[i..]).next().unwrap();
+        i += if code > 0xff { 2 } else { 1 };
+        if code == b'\n' as u16 {
             y += step;
             x = 0;
             continue;
         }
-        if c < 0x20 {
+        if code < 0x20 {
             continue;
         }
-        let a = if c > 0xff { cur } else { f.step(c, cur) + 2 };
-        if width > 0 && x >= width && (!forbidden(c) || x - 2 + a > cur + width) {
+        let advance = if code > 0xff {
+            cur
+        } else {
+            font.step(code, cur) + 2
+        };
+        if width > 0 && x >= width && (!forbidden(code) || x - 2 + advance > cur + width) {
             y += step;
             x = 0;
             if height > 0 && y + step > height {
                 break;
             }
-            if c == 0x8140 {
+            if code == 0x8140 {
                 continue;
             }
         }
-        o.glyphs.push(Placed {
-            code: c,
+        flow.glyphs.push(Placed {
+            code,
             x: x as f32,
             y: (y + top + drop) as f32,
             size: cur as f32,
@@ -645,17 +652,17 @@ pub fn layout(f: &Font, text: &[u8], size: f32, width: i32, height: i32, gap: i3
             edge,
             ruby: false,
         });
-        x += a;
-        o.length += a;
+        x += advance;
+        flow.length += advance;
     }
     // The icon follows the text, or starts the next line if this one is full.
-    o.pen = if width > 0 && x > width {
+    flow.pen = if width > 0 && x > width {
         (0, y + step)
     } else {
         (x + 2, y)
     };
-    o.bottom = y + step;
-    o
+    flow.bottom = y + step;
+    flow
 }
 /// Width of the text behind `<center>`.
 fn measure(text: &[u8], width: i32, size: i32) -> i32 {
@@ -674,18 +681,18 @@ fn measure(text: &[u8], width: i32, size: i32) -> i32 {
             i += e + 1;
             continue;
         }
-        let c = codes(&text[i..]).next().unwrap();
-        i += if c > 0xff { 2 } else { 1 };
-        if w + if c > 0xff { cur } else { cur / 2 } > width {
+        let code = codes(&text[i..]).next().unwrap();
+        i += if code > 0xff { 2 } else { 1 };
+        if w + if code > 0xff { cur } else { cur / 2 } > width {
             break;
         }
-        w += if c > 0xff { cur } else { cur / 2 };
+        w += if code > 0xff { cur } else { cur / 2 };
     }
     w
 }
 /// Lays out a label: natural widths, lines without a gap. Only `<br>` means something here.
 /// Returns the glyphs and the size of the picture that holds them.
-pub fn label(f: &Font, text: &[u8], size: i32) -> (Vec<Placed>, i32, i32) {
+pub fn label(font: &Font, text: &[u8], size: i32) -> (Vec<Placed>, i32, i32) {
     let (mut o, mut x, mut y, mut wide, mut i) = (vec![], 0, 0, 0, 0);
     while i < text.len() {
         let mut line = text[i] == b'\n' || text[i] == b'\r';
@@ -704,10 +711,10 @@ pub fn label(f: &Font, text: &[u8], size: i32) -> (Vec<Placed>, i32, i32) {
             (x, y) = (0, y + size);
             continue;
         }
-        let c = codes(&text[i..]).next().unwrap();
-        i += if c > 0xff { 2 } else { 1 };
+        let code = codes(&text[i..]).next().unwrap();
+        i += if code > 0xff { 2 } else { 1 };
         o.push(Placed {
-            code: c,
+            code,
             x: x as f32,
             y: y as f32,
             size: size as f32,
@@ -715,13 +722,13 @@ pub fn label(f: &Font, text: &[u8], size: i32) -> (Vec<Placed>, i32, i32) {
             edge: None,
             ruby: false,
         });
-        x += f.step(c, size);
+        x += font.step(code, size);
         wide = wide.max(x);
     }
     (o, wide + 2, y + size + 2)
 }
 /// Breaks a text for a label of the given size; what does not fit is cut off with an ellipsis.
-pub fn wrap(f: &Font, text: &[u8], size: i32, width: i32, height: i32) -> Vec<u8> {
+pub fn wrap(font: &Font, text: &[u8], size: i32, width: i32, height: i32) -> Vec<u8> {
     let (mut o, mut x, mut y, mut i) = (vec![], 0, 0, 0);
     while i < text.len() {
         if text[i] == b'<'
@@ -730,13 +737,17 @@ pub fn wrap(f: &Font, text: &[u8], size: i32, width: i32, height: i32) -> Vec<u8
             i += e + 1;
             continue;
         }
-        let c = codes(&text[i..]).next().unwrap();
-        let n = if c > 0xff { 2 } else { 1 };
+        let code = codes(&text[i..]).next().unwrap();
+        let n = if code > 0xff { 2 } else { 1 };
         o.extend(&text[i..i + n]);
         i += n;
-        let a = if c > 0xff { size } else { f.step(c, size) + 2 };
-        x += a;
-        if x + a > width {
+        let advance = if code > 0xff {
+            size
+        } else {
+            font.step(code, size) + 2
+        };
+        x += advance;
+        if x + advance > width {
             (x, y) = (0, y + size + 2);
             if y + size + 2 > height {
                 o.truncate(o.len().saturating_sub(2));

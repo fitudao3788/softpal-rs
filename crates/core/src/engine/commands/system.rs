@@ -2,8 +2,8 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn system_command(&mut self, f: u8) {
-        match f {
+    pub(super) fn system_command(&mut self, function: u8) {
+        match function {
             0 => {
                 let [v] = self.args();
                 // Skipping cannot start on a text that has not been read before.
@@ -165,11 +165,11 @@ impl Engine {
             }
             0xf => {
                 let [n] = self.args();
-                let n = self.name(n);
-                if self.assets.load_font(&n) {
+                let name = self.name(n);
+                if self.assets.load_font(&name) {
                     self.cache.forget_text()
                 } else {
-                    self.report(format!("font {n} not found"))
+                    self.report(format!("font {name} not found"))
                 }
             }
             0x10 => {
@@ -230,7 +230,7 @@ impl Engine {
             }
             0x29 | 0x2a => {
                 let [x, y] = self.args();
-                let v = if f == 0x29 {
+                let v = if function == 0x29 {
                     self.ext.monitor
                 } else {
                     self.ext.window_at
@@ -277,7 +277,7 @@ impl Engine {
                 let v = (self.input.held & vk_bit(k) != 0) as i32;
                 self.ret(v)
             }
-            _ => self.unknown_command(9, f),
+            _ => self.unknown_command(9, function),
         }
     }
 }

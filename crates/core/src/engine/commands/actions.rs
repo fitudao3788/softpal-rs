@@ -2,9 +2,9 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn action_command(&mut self, f: u8) {
+    pub(super) fn action_command(&mut self, function: u8) {
         let now = self.state.now;
-        match f {
+        match function {
             0 => self.start_action(1),
             1 => self.start_action(2),
             2 => self.start_action(3),
@@ -70,23 +70,23 @@ impl Engine {
             }
             0x19..=0x1b => {
                 let [v] = self.args();
-                let (mode, instant) = (f - 0x18, !self.effects() || self.fast());
+                let (mode, instant) = (function - 0x18, !self.effects() || self.fast());
                 for n in 0..8 {
-                    let a = &mut self.state.actions[n];
-                    if a.mode != 0 || a.lines.is_empty() {
+                    let action = &mut self.state.actions[n];
+                    if action.mode != 0 || action.lines.is_empty() {
                         continue;
                     }
-                    (a.mode, a.start, a.loops) = (mode, now, if mode == 3 { v } else { 0 });
-                    a.done.clear();
+                    (action.mode, action.start, action.loops) = (mode, now, if mode == 3 { v } else { 0 });
+                    action.done.clear();
                     if instant {
                         self.finish_action(n)
                     }
                 }
-                if f == 0x1a && !instant {
+                if function == 0x1a && !instant {
                     self.state.block = Block::Actions
                 }
             }
-            _ => self.unknown_command(0x11, f),
+            _ => self.unknown_command(0x11, function),
         }
     }
 }

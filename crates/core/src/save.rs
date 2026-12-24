@@ -432,11 +432,11 @@ impl Group {
             if f == 0 {
                 continue;
             }
-            let b = self.buttons.entry(i).or_default();
-            b.image.file = f;
-            io.words(&mut b.link);
-            b.image.body(io);
-            b.image.name(io);
+            let button = self.buttons.entry(i).or_default();
+            button.image.file = f;
+            io.words(&mut button.link);
+            button.image.body(io);
+            button.image.name(io);
         }
     }
 }
@@ -445,17 +445,17 @@ fn walk_sprite(s: &mut Option<Sprite>, io: &mut Io) {
     if f == 0 {
         return;
     }
-    let s = s.get_or_insert_default();
-    s.image.file = f;
-    s.image.body(io);
-    io.words(&mut s.graphic);
-    io.word(&mut s.anim);
-    io.word(&mut s.flags);
-    io.word(&mut s.user);
-    io.words(&mut s.shake);
-    io.word(&mut s.looped);
-    s.ops.iter_mut().for_each(|o| io.words(o));
-    s.image.name(io);
+    let sprite = s.get_or_insert_default();
+    sprite.image.file = f;
+    sprite.image.body(io);
+    io.words(&mut sprite.graphic);
+    io.word(&mut sprite.anim);
+    io.word(&mut sprite.flags);
+    io.word(&mut sprite.user);
+    io.words(&mut sprite.shake);
+    io.word(&mut sprite.looped);
+    sprite.ops.iter_mut().for_each(|o| io.words(o));
+    sprite.image.name(io);
 }
 impl Window {
     fn walk(&mut self, io: &mut Io) {
@@ -598,15 +598,15 @@ pub fn parse_access(data: &[u8]) -> Vec<(String, u8)> {
         .collect()
 }
 pub fn write_access<'a>(entries: impl Iterator<Item = (&'a str, u8)>) -> Vec<u8> {
-    let mut v = vec![];
+    let mut bytes = vec![];
     for (n, f) in entries {
         let mut e = [0; 33];
         put_str(&mut e[..32], &encoding_rs::SHIFT_JIS.encode(n).0);
         e[32] = f;
-        v.extend(e);
+        bytes.extend(e);
     }
-    crate::crypt::scramble(&mut v);
-    v
+    crate::crypt::scramble(&mut bytes);
+    bytes
 }
 
 #[cfg(test)]

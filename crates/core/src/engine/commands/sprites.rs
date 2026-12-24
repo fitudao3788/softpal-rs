@@ -2,9 +2,9 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn sprite_command(&mut self, f: u8) {
+    pub(super) fn sprite_command(&mut self, function: u8) {
         let now = self.state.now;
-        match f {
+        match function {
             2 => {
                 let [file, i, px, py] = self.args();
                 if !(0..128).contains(&i) {
@@ -205,8 +205,8 @@ impl Engine {
             }
             0x16 => {
                 let [i, text, x, y, z] = self.args();
-                let t = self.expand(&self.text(text));
-                let (head, t) = label_header(&t);
+                let expanded = self.expand(&self.text(text));
+                let (head, t) = label_header(&expanded);
                 let size = head[0].map_or(self.state.font_size, |v| v as i32).clamp(6, 200);
                 let Some((_, w, h)) = self
                     .assets
@@ -229,7 +229,7 @@ impl Engine {
                     width: w as u32,
                     height: h as u32,
                 };
-                let op = |src, dx, dy| Op {
+                let draw_on = |src, dx, dy| Op {
                     kind: OpKind::Copy,
                     src,
                     dx,
@@ -241,10 +241,10 @@ impl Engine {
                 };
                 if let Some(s) = self.state.sprites.get_mut(&i) {
                     let base = std::mem::replace(&mut s.src, Source::Solid(1, 1, 0));
-                    s.src = push_op(base, op(label, x, y));
+                    s.src = push_op(base, draw_on(label, x, y));
                 } else {
                     let src = match head[1] {
-                        Some(c) => push_op(Source::Solid(w as u32, h as u32, c), op(label, 0, 0)),
+                        Some(c) => push_op(Source::Solid(w as u32, h as u32, c), draw_on(label, 0, 0)),
                         None => label,
                     };
                     let mut s = Sprite::new(src, 0, SPRITE_Z + self.state.priority - i);
@@ -298,12 +298,12 @@ impl Engine {
                     .sprites
                     .get(&slot)
                     .and_then(|s| self.cell_size(s))
-                    .map_or(-1, |s| if f == 0x1d { s.0 } else { s.1 });
+                    .map_or(-1, |s| if function == 0x1d { s.0 } else { s.1 });
                 self.ret(v)
             }
             0x1f | 0x26 | 0x37 | 0x38 => {
                 let [i, dx, dy, w, h, src, sx, sy, slot] = self.args();
-                let kind = match f {
+                let kind = match function {
                     0x1f => 1,
                     0x26 => 2,
                     0x38 => 3,
@@ -368,14 +368,14 @@ impl Engine {
                 let Some(Source::Solid(_, _, col)) = self.source(file) else {
                     return;
                 };
-                let mut s = Sprite::new(
+                let mut sprite = Sprite::new(
                     Source::Solid(w.clamp(1, 2048) as u32, h.clamp(1, 2048) as u32, col),
                     file,
                     z,
                 );
-                s.name = self.name(file);
-                (s.x, s.y) = (x, y);
-                self.state.sprites.insert(i, s);
+                sprite.name = self.name(file);
+                (sprite.x, sprite.y) = (x, y);
+                self.state.sprites.insert(i, sprite);
                 self.state.queue.push((i, true));
             }
             0x24 => {
@@ -425,13 +425,13 @@ impl Engine {
             0x2c | 0x2d => {
                 let [i] = self.args();
                 if let Some(s) = self.state.sprites.get_mut(&i) {
-                    s.locked = f == 0x2c
+                    s.locked = function == 0x2c
                 }
             }
             0x2e | 0x2f => {
                 let [i] = self.args();
                 if self.state.sprites.contains_key(&i) {
-                    self.state.queue.push((i, f == 0x2e))
+                    self.state.queue.push((i, function == 0x2e))
                 }
             }
             0x30 => {
@@ -500,7 +500,7 @@ impl Engine {
             0x35 => {
                 let _ = self.args::<2>();
             } // only matters for windows of another shape
-            _ => self.unknown_command(3, f),
+            _ => self.unknown_command(3, function),
         }
     }
 }

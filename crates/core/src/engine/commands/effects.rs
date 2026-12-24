@@ -2,9 +2,9 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn effect_command(&mut self, f: u8) {
+    pub(super) fn effect_command(&mut self, function: u8) {
         let now = self.state.now;
-        match f {
+        match function {
             0 => {
                 let [m, fade] = self.args();
                 let fade = if self.skipping() { 0 } else { fade };
@@ -68,13 +68,13 @@ impl Engine {
                     },
                 ))
             }
-            _ => self.unknown_command(0x10, f),
+            _ => self.unknown_command(0x10, function),
         }
     }
 
-    pub(super) fn raster_command(&mut self, f: u8) {
+    pub(super) fn raster_command(&mut self, function: u8) {
         let now = self.state.now;
-        match f {
+        match function {
             0 => {
                 let [i] = self.args();
                 if let Some(s) = self.state.sprites.get_mut(&i) {
@@ -112,7 +112,7 @@ impl Engine {
                     })
                 }
             }
-            _ => self.unknown_command(0x13, f),
+            _ => self.unknown_command(0x13, function),
         }
     }
 }

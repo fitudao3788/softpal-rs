@@ -257,7 +257,7 @@ pub struct Engine {
     last: (Arc<Frame>, OnceLock<Pixels>),
     /// The old picture of a screen change.
     from: Option<Pixels>,
-    fx: Option<Fx>,
+    effect: Option<Fx>,
     pub unimplemented: BTreeMap<(u8, u8), u32>,
     pub trace: bool,
     pub fault: Option<String>,
@@ -288,15 +288,15 @@ pub fn force_size(w: u32, h: u32) {
 
 impl Engine {
     pub fn new(dir: &Path, save_dir: &Path) -> Result<Self, String> {
-        let mut assets = Assets::open(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        let mut assets = Assets::open(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
         let tables = Tables::load(&assets)?;
         let ini = assets.get("SYSTEM.INI").map(parse_ini).unwrap_or_default();
-        let g = |s: &str, k: &str, d: i32| {
+        let setting = |s: &str, k: &str, d: i32| {
             ini.get(&(s.to_string(), k.to_string()))
                 .map_or(d, |v| number(v.as_bytes()))
         };
         let size = |a: &str, b: &str| {
-            Some((g("graphics", a, 0), g("graphics", b, 0))).filter(|s| s.0 > 0 && s.1 > 0)
+            Some((setting("graphics", a, 0), setting("graphics", b, 0))).filter(|s| s.0 > 0 && s.1 > 0)
         };
         if let Some((w, h)) =
             size("def_bk_width", "def_bk_height").or_else(|| size("def_cg_width", "def_cg_height"))
@@ -316,7 +316,7 @@ impl Engine {
         assets.load_font(&named("add_fontname", "DEFAULT_FONT"));
         assets.load_symbols(&named("ex_fontname", "FONT_EX"));
         let font_type = if assets.fonts.has_packed() {
-            g("initialize", "def_font_type", crate::font::BUNDLED)
+            setting("initialize", "def_font_type", crate::font::BUNDLED)
         } else {
             0
         };
@@ -324,9 +324,9 @@ impl Engine {
             crate::font::warm_up()
         }
         let look = (
-            g("initialize", "font_size", 28),
+            setting("initialize", "font_size", 28),
             font_type,
-            g("initialize", "def_font_effect", 1),
+            setting("initialize", "def_font_effect", 1),
         );
         let vm = Vm::new(&tables);
         let nfiles = (tables.files.len() - 16) / 32;
@@ -334,9 +334,9 @@ impl Engine {
         let script = tables.code.get(1).copied().unwrap_or(0) as i32;
         let system = std::fs::read(save_dir.join("system.dat"))
             .ok()
-            .and_then(|b| SystemFile::parse(&b, script, ntexts, nfiles))
+            .and_then(|bytes| SystemFile::parse(&bytes, script, ntexts, nfiles))
             .unwrap_or_else(|| {
-                let mut s = SystemFile::new(script, ntexts, nfiles);
+                let mut fresh = SystemFile::new(script, ntexts, nfiles);
                 for (i, k, d) in [
                     (MASTER, "master", 100),
                     (BGM, "bgm", 50),
@@ -346,13 +346,13 @@ impl Engine {
                     (SE + 1, "se", 80),
                     (SE + 2, "se", 80),
                 ] {
-                    s.volumes[i] = g("initialize", &format!("def_{k}_volume"), d) * 100;
+                    fresh.volumes[i] = setting("initialize", &format!("def_{k}_volume"), d) * 100;
                 }
-                (s.config[TEXT_SPEED], s.config[AUTO_SPEED]) = (
-                    g("initialize", "def_text_speed", 50),
-                    g("initialize", "def_auto_speed", 50),
+                (fresh.config[TEXT_SPEED], fresh.config[AUTO_SPEED]) = (
+                    setting("initialize", "def_text_speed", 50),
+                    setting("initialize", "def_auto_speed", 50),
                 );
-                s
+                fresh
             });
         let extra_access = std::fs::read(save_dir.join("access.dat"))
             .map(|b| crate::save::parse_access(&b))
@@ -361,7 +361,7 @@ impl Engine {
         (state.font_size, state.font_type, state.font_effect) = look;
         state.text.size = look.0;
         state.vm.work_mem_mut().copy_from_slice(&system.work);
-        let mut e = Self {
+        let mut engine = Self {
             assets,
             tables,
             state,
@@ -390,7 +390,7 @@ impl Engine {
             auto: false,
             last: Default::default(),
             from: None,
-            fx: None,
+            effect: None,
             unimplemented: BTreeMap::new(),
             trace: false,
             fault: None,
@@ -404,7 +404,7 @@ impl Engine {
             debug: false,
             log: VecDeque::new(),
         };
-        e.graphics = e
+        engine.graphics = engine
             .assets
             .get("GRAPHIC.DAT")
             .map(|b| {
@@ -413,12 +413,12 @@ impl Engine {
                 parse_graphics(&b)
             })
             .unwrap_or_default();
-        e.push_volumes();
-        Ok(e)
+        engine.push_volumes();
+        Ok(engine)
     }
 
     fn blank(vm: Vm<Block>) -> State {
-        let mut s = State {
+        let mut state = State {
             vm,
             block: Block::None,
             now: 0,
@@ -492,10 +492,11 @@ impl Engine {
             thumb_file: None,
         };
         for i in 0..3 {
-            s.sprites
+            state
+                .sprites
                 .insert(TEXT_SLOT + i, Sprite::new(Source::Solid(1, 1, 0), 0, TEXT_Z));
         }
-        s
+        state
     }
 
     /// The player switches between window and full screen. The script does it if it wants to know.
@@ -531,11 +532,14 @@ impl Engine {
         if self.finished() {
             return;
         }
-        if self.fx.is_some_and(|f| self.state.now >= f.start + f.dur as u64) {
-            self.fx = None
+        if self
+            .effect
+            .is_some_and(|f| self.state.now >= f.start + f.dur as u64)
+        {
+            self.effect = None
         }
         let (depth, mut busy) = (self.state.vm.frames.len(), false);
-        if self.fx.is_none() && self.state.now >= self.state.locked {
+        if self.effect.is_none() && self.state.now >= self.state.locked {
             busy = self.buttons() || self.system_buttons();
         }
         let handled = self.state.vm.frames.len() > depth;
@@ -566,7 +570,7 @@ impl Engine {
         }
         // The script's background thread polls once per frame on top of whatever is waiting.
         if let Some((l, true)) = self.state.thread
-            && self.fx.is_none()
+            && self.effect.is_none()
             && !self.finished()
             && !self.state.vm.frames.iter().any(|f| f.kind == FrameKind::Thread)
         {
@@ -606,8 +610,8 @@ impl Engine {
             },
         };
         match Movie::open(&input, self.state.now, looped, key < 0) {
-            Ok(m) => {
-                self.movies.insert(key, m);
+            Ok(movie) => {
+                self.movies.insert(key, movie);
                 self.events.push(Event::MovieAudio(input, looped));
                 true
             }
@@ -639,7 +643,7 @@ impl Engine {
             match self.state.vm.step(&self.tables) {
                 Step::Next => {}
                 Step::Syscall(c, f) => {
-                    self.syscall(c, f);
+                    self.run_command(c, f);
                     if self.state.block != Block::None || self.yielded || self.quit {
                         return;
                     }

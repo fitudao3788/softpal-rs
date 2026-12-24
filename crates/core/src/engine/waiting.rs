@@ -65,22 +65,23 @@ impl Engine {
                 self.state.actions.iter().all(|a| a.mode == 0 || a.mode == 3)
             }
             Block::Effect => {
-                if self.fast() || self.input.click && self.fx.is_some_and(|f| f.click) {
-                    self.fx = None
+                if self.fast() || self.input.click && self.effect.is_some_and(|f| f.click) {
+                    self.effect = None
                 }
-                self.fx.is_none()
+                self.effect.is_none()
             }
             Block::Text { stop } => {
-                let t = &mut self.state.text;
-                if t.done_at.is_none() && (adv || skip || now >= t.start + t.dur as u64) {
-                    t.done_at = Some(now);
-                    (t.waiting, t.icon) = (stop, stop);
+                let text_box = &mut self.state.text;
+                if text_box.done_at.is_none() && (adv || skip || now >= text_box.start + text_box.dur as u64)
+                {
+                    text_box.done_at = Some(now);
+                    (text_box.waiting, text_box.icon) = (stop, stop);
                     if self.input.click || self.input.keys & keys::ENTER != 0 {
                         self.state.icon_at = now
                     }
                     !stop || skip
-                } else if let Some(d) = t.done_at {
-                    let wait = self.system.config[AUTO_SPEED].max(0) as u64 * t.units() + 500;
+                } else if let Some(d) = text_box.done_at {
+                    let wait = self.system.config[AUTO_SPEED].max(0) as u64 * text_box.units() + 500;
                     !stop || adv || skip || self.auto && now >= d + wait && !self.sounding(Bus::Voice, -1)
                 } else {
                     false

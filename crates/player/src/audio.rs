@@ -76,7 +76,7 @@ fn tween(ms: u32) -> Tween {
 impl Audio {
     pub fn new() -> Option<Self> {
         let mut manager = AudioManager::<DefaultBackend>::new(AudioManagerSettings::default())
-            .map_err(|e| eprintln!("no audio output: {e}"))
+            .map_err(|error| eprintln!("no audio output: {error}"))
             .ok()?;
         let mut tracks = HashMap::new();
         for b in [Bus::Bgm, Bus::Se, Bus::Voice, Bus::Bgv] {
@@ -106,8 +106,8 @@ impl Audio {
             self.old.push(h);
         }
     }
-    pub fn handle(&mut self, e: Event, assets: &Assets) {
-        match e {
+    pub fn handle(&mut self, event: Event, assets: &Assets) {
+        match event {
             Event::Play {
                 bus,
                 ch,
@@ -137,7 +137,7 @@ impl Audio {
                 });
                 let src = Cursor::new(b.to_vec());
                 // Long music is streamed; short effects are decoded once.
-                let r = if matches!(bus, Bus::Bgm | Bus::Bgv) {
+                let played = if matches!(bus, Bus::Bgm | Bus::Bgv) {
                     StreamingSoundData::from_cursor(src)
                         .map_err(|e| e.to_string())
                         .and_then(|mut d| {
@@ -152,7 +152,7 @@ impl Audio {
                         })
                 } else {
                     StaticSoundData::from_cursor(src)
-                        .map_err(|e| e.to_string())
+                        .map_err(|error| error.to_string())
                         .and_then(|mut d| {
                             d = d.volume(volume).panning(panning);
                             if fade > 0 {
@@ -164,7 +164,7 @@ impl Audio {
                             t.play(d).map(Handle::Static).map_err(|e| e.to_string())
                         })
                 };
-                match r {
+                match played {
                     Ok(h) => {
                         self.playing.insert((bus, ch), h);
                     }

@@ -2,7 +2,7 @@
 
 // ---- bits and tables ------------------------------------------------------------------------
 pub(super) struct Bits<'a> {
-    pub(super) d: &'a [u8],
+    pub(super) data: &'a [u8],
     pub(super) at: usize,
 }
 
@@ -11,9 +11,11 @@ impl Bits<'_> {
     #[inline]
     pub(super) fn peek(&self) -> u32 {
         let i = self.at >> 3;
-        let v = match self.d.get(i..i + 8) {
+        let v = match self.data.get(i..i + 8) {
             Some(b) => u64::from_be_bytes(b.try_into().unwrap()),
-            None => (0..8).fold(0, |v, k| v << 8 | self.d.get(i + k).copied().unwrap_or(0) as u64),
+            None => (0..8).fold(0, |v, k| {
+                v << 8 | self.data.get(i + k).copied().unwrap_or(0) as u64
+            }),
         };
         (v << (self.at & 7) >> 32) as u32
     }
@@ -27,29 +29,29 @@ impl Bits<'_> {
         v
     }
     pub(super) fn over(&self) -> bool {
-        self.at > self.d.len() * 8
+        self.at > self.data.len() * 8
     }
 }
 
 /// Lookup by the next `N` bits: value and code length, length 0 for invalid codes.
 pub(super) struct Vlc {
     pub(super) bits: u32,
-    pub(super) t: Vec<(u16, u8)>,
+    pub(super) entries: Vec<(u16, u8)>,
 }
 
 impl Vlc {
     pub(super) fn new(bits: u32, codes: &[(u16, &str)]) -> Self {
-        let mut t = vec![(0, 0); 1 << bits];
+        let mut entries = vec![(0, 0); 1 << bits];
         for (v, c) in codes {
             let n = bits - c.len() as u32;
             let first = usize::from_str_radix(c, 2).unwrap() << n;
-            t[first..first + (1 << n)].fill((*v, c.len() as u8));
+            entries[first..first + (1 << n)].fill((*v, c.len() as u8));
         }
-        Self { bits, t }
+        Self { bits, entries }
     }
     #[inline]
     pub(super) fn read(&self, b: &mut Bits) -> Option<u16> {
-        let (v, n) = self.t[(b.peek() >> (32 - self.bits)) as usize];
+        let (v, n) = self.entries[(b.peek() >> (32 - self.bits)) as usize];
         b.at += n as usize;
         (n != 0).then_some(v)
     }

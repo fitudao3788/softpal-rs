@@ -27,21 +27,21 @@ fn chunk<'a>(mut b: &'a [u8], id: &[u8; 4]) -> Option<&'a [u8]> {
 }
 
 pub fn parse(b: &[u8]) -> Option<Cursor> {
-    let b = if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"ACON") {
+    let bytes = if b.starts_with(b"RIFF") && b.get(8..12) == Some(b"ACON") {
         chunk(&b[12..], b"icon")?
     } else {
         b
     };
-    if u16_at(b, 0)? != 0 || !matches!(u16_at(b, 2)?, 1 | 2) || u16_at(b, 4)? == 0 {
+    if u16_at(bytes, 0)? != 0 || !matches!(u16_at(bytes, 2)?, 1 | 2) || u16_at(bytes, 4)? == 0 {
         return None;
     }
-    let hot = (u16_at(b, 10)? as u32, u16_at(b, 12)? as u32);
-    let d = b.get(u32_at(b, 18)? as usize..)?;
+    let hot = (u16_at(bytes, 10)? as u32, u16_at(bytes, 12)? as u32);
+    let data = bytes.get(u32_at(bytes, 18)? as usize..)?;
     let (head, width, height, bits) = (
-        u32_at(d, 0)? as usize,
-        u32_at(d, 4)?,
-        u32_at(d, 8)? / 2,
-        u16_at(d, 14)? as usize,
+        u32_at(data, 0)? as usize,
+        u32_at(data, 4)?,
+        u32_at(data, 8)? / 2,
+        u16_at(data, 14)? as usize,
     );
     if head < 40
         || !(1..=256).contains(&width)
@@ -54,18 +54,18 @@ pub fn parse(b: &[u8]) -> Option<Cursor> {
     let colors = if bits > 8 {
         0
     } else {
-        match u32_at(d, 32)? as usize {
+        match u32_at(data, 32)? as usize {
             0 => 1 << bits,
             n => n.min(256),
         }
     };
-    let (palette, d) = d.get(head..)?.split_at_checked(colors * 4)?;
+    let (palette, d) = data.get(head..)?.split_at_checked(colors * 4)?;
     let (row, mask_row) = ((w * bits).div_ceil(32) * 4, w.div_ceil(32) * 4);
     let (px, mask) = d.split_at_checked(row * h)?;
     let mut rgba = Vec::with_capacity(w * h * 4);
     for y in (0..h).rev() {
         for x in 0..w {
-            let c = match bits {
+            let rows = match bits {
                 24 | 32 => px.get(y * row + x * bits / 8..)?.get(..3)?,
                 _ => {
                     let v =
@@ -77,9 +77,9 @@ pub fn parse(b: &[u8]) -> Option<Cursor> {
                 .get(y * mask_row + x / 8)
                 .is_some_and(|m| m >> (7 - x % 8) & 1 != 0);
             rgba.extend([
-                c[2],
-                c[1],
-                c[0],
+                rows[2],
+                rows[1],
+                rows[0],
                 if bits == 32 {
                     px[y * row + x * 4 + 3]
                 } else if clear {

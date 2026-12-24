@@ -2,14 +2,14 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn text_command(&mut self, f: u8) {
+    pub(super) fn text_command(&mut self, function: u8) {
         let now = self.state.now;
-        match f {
+        match function {
             0 => {
                 let [size, x, y, w, h, nx, ny, spacing] = self.args();
                 let t = &mut self.state.text;
                 // The width is a multiple of four.
-                (t.ready, t.size, t.x, t.y, t.w, t.h, t.nx, t.ny, t.spacing) =
+                (t.ready, t.size, t.x, t.y, t.w, t.h, t.name_x, t.name_y, t.spacing) =
                     (true, size, x, y, w.saturating_add(3) & !3, h, nx, ny, spacing);
             }
             1 => {
@@ -34,15 +34,15 @@ impl Engine {
             // The last one leaves no trace in the history.
             0xf | 0x11 | 0x12 => {
                 self.checkpoint();
-                self.begin_text(false, f != 0x11, f != 0x12)
+                self.begin_text(false, function != 0x11, function != 0x12)
             }
             // The choices disappear and return together with the text.
             3 | 4 => {
                 let _ = self.args::<1>();
                 if !self.fast() {
-                    self.show_text(f == 4);
-                    self.state.choices_off = f == 3;
-                    if f == 4 {
+                    self.show_text(function == 4);
+                    self.state.choices_off = function == 3;
+                    if function == 4 {
                         self.state.text.icon = self.state.text.waiting
                     }
                 }
@@ -146,11 +146,11 @@ impl Engine {
                     self.system.config[WINDOW_FILE] = file
                 }
                 let vis = self.state.text.visible;
-                if let Some(s) = self.put(BASE_SLOT, file, TEXT_Z) {
+                if let Some(sprite) = self.put(BASE_SLOT, file, TEXT_Z) {
                     if (x, y) != (NONE, NONE) {
-                        (s.x, s.y) = (x, y)
+                        (sprite.x, sprite.y) = (x, y)
                     }
-                    s.visible = vis;
+                    sprite.visible = vis;
                 } else {
                     self.remove(BASE_SLOT)
                 }
@@ -172,11 +172,11 @@ impl Engine {
             0x1b | 0x1d => {} // draw the sample or the message again, which happens in every frame here
             6 => {
                 (0..=3).for_each(|i| self.remove(BASE_SLOT + i));
-                let t = &self.state.text;
+                let text_box = &self.state.text;
                 self.state.text = TextBox {
-                    size: t.size,
-                    fg: t.fg,
-                    edge: t.edge,
+                    size: text_box.size,
+                    fg: text_box.fg,
+                    edge: text_box.edge,
                     ..Default::default()
                 };
             }
@@ -219,7 +219,7 @@ impl Engine {
                 (t.above, t.used, t.named) = (0, 0, false)
             }
             0x21 => self.state.text.page.extend(b"<br>"),
-            _ => self.unknown_command(2, f),
+            _ => self.unknown_command(2, function),
         }
     }
 }

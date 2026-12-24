@@ -1,15 +1,15 @@
 //! Continues the game from a save.
 use super::*;
 
-pub(super) fn restore_page(t: &mut TextBox, w: &save::Window) {
-    t.novel = true;
-    t.page_at = std::array::from_fn(|i| word(&w.body, i * 4));
-    (t.named, t.used, t.page) = (
+pub(super) fn restore_page(text_box: &mut TextBox, w: &save::Window) {
+    text_box.novel = true;
+    text_box.page_at = std::array::from_fn(|i| word(&w.body, i * 4));
+    (text_box.named, text_box.used, text_box.page) = (
         word(&w.body, 16) != 0,
         word(&w.body, 24),
         get_str(&w.body[PAGE_TEXT..]).to_vec(),
     );
-    (t.above, t.body, t.name) = (t.page.len(), vec![], vec![]);
+    (text_box.above, text_box.body, text_box.name) = (text_box.page.len(), vec![], vec![]);
 }
 
 pub(super) fn table_id(i: i32) -> i32 {
@@ -21,15 +21,15 @@ pub(super) fn table_id(i: i32) -> i32 {
 }
 
 impl Engine {
-    pub(super) fn restore_action(b: &[u8], now: u64) -> Action {
-        let mut a = Action {
-            mode: word(b, 24).clamp(1, 3) as u8,
+    pub(super) fn restore_action(bytes: &[u8], now: u64) -> Action {
+        let mut action = Action {
+            mode: word(bytes, 24).clamp(1, 3) as u8,
             start: now,
-            loops: word(b, 20),
+            loops: word(bytes, 20),
             ..Default::default()
         };
-        for l in 0..32 {
-            let line = &b[FIRST_LINE + l * LINE..][..LINE];
+        for line_number in 0..32 {
+            let line = &bytes[FIRST_LINE + line_number * LINE..][..LINE];
             let secs: Vec<Section> = (0..word(line, 0).clamp(0, 32) as usize)
                 .map(|i| i * SECTION)
                 .map(|d| Section {
@@ -39,21 +39,21 @@ impl Engine {
                     } else {
                         table_id(word(line, d + 8))
                     },
-                    p: std::array::from_fn(|i| word(line, d + 12 + i * 4)),
+                    params: std::array::from_fn(|i| word(line, d + 12 + i * 4)),
                     dur: word(line, d + 76).max(1) as u32,
                 })
                 .collect();
             if !secs.is_empty() {
-                a.lines.insert(l as i32, secs);
+                action.lines.insert(line_number as i32, secs);
             }
         }
-        a
+        action
     }
 
-    pub(super) fn restore_image(&mut self, i: &Image) -> Option<Sprite> {
-        let file = i.file as i32;
+    pub(super) fn restore_image(&mut self, image: &Image) -> Option<Sprite> {
+        let file = image.file as i32;
         let name = if file & STR != 0 {
-            sjis(&i.name).to_uppercase()
+            sjis(&image.name).to_uppercase()
         } else {
             self.name(file)
         };
@@ -62,28 +62,42 @@ impl Engine {
             None => Self::source_of(&name),
         }?;
         let src = match src {
-            Source::Solid(.., c) if i.info[7] != 0 && i.info[8] != 0 => {
-                Source::Solid(i.info[7].min(2048), i.info[8].min(2048), c)
+            Source::Solid(.., c) if image.info[7] != 0 && image.info[8] != 0 => {
+                Source::Solid(image.info[7].min(2048), image.info[8].min(2048), c)
             }
             s => s,
         };
         self.info(&src)?;
-        let a = &i.attr;
-        let v = |n: usize| a[n] as i32;
-        let mut s = Sprite::new(src, file, i.info[13] as i32);
-        s.name = name;
-        (s.visible, s.x, s.y, s.depth, s.ox, s.oy) = (i.info[0] != 0, v(0), v(1), v(2), v(3), v(4));
-        s.rot = [v(6), v(7), v(8)];
-        if a[12] != 0 {
-            s.rect = Some([v(13), v(14), v(15), v(16)])
+        let attributes = &image.attr;
+        let attribute = |n: usize| attributes[n] as i32;
+        let mut sprite = Sprite::new(src, file, image.info[13] as i32);
+        sprite.name = name;
+        (
+            sprite.visible,
+            sprite.x,
+            sprite.y,
+            sprite.depth,
+            sprite.ox,
+            sprite.oy,
+        ) = (
+            image.info[0] != 0,
+            attribute(0),
+            attribute(1),
+            attribute(2),
+            attribute(3),
+            attribute(4),
+        );
+        sprite.rot = [attribute(6), attribute(7), attribute(8)];
+        if attributes[12] != 0 {
+            sprite.rect = Some([attribute(13), attribute(14), attribute(15), attribute(16)])
         }
-        s.scale = f32::from_bits(a[17]);
-        if !s.scale.is_finite() {
-            s.scale = 1.0
+        sprite.scale = f32::from_bits(attributes[17]);
+        if !sprite.scale.is_finite() {
+            sprite.scale = 1.0
         }
-        s.color = a[19];
-        s.blend = i.info[18] as i32;
-        Some(s)
+        sprite.color = attributes[19];
+        sprite.blend = image.info[18] as i32;
+        Some(sprite)
     }
 
     /// Takes down everything on the screen and all sounds. Settings, tables and the layout of lists stay.
@@ -100,10 +114,17 @@ impl Engine {
         }
         (self.notice_proc, self.notices, self.notice_new, self.notified) = (0, [0; 8], 0, false);
         let old = std::mem::replace(&mut self.state, Self::blank(Vm::new(&self.tables)));
-        let s = &mut self.state;
-        s.vm = old.vm;
-        s.vm.clear();
-        (s.now, s.files, s.sys_btn, s.shots, s.strings, s.next_string) = (
+        let state = &mut self.state;
+        state.vm = old.vm;
+        state.vm.clear();
+        (
+            state.now,
+            state.files,
+            state.sys_btn,
+            state.shots,
+            state.strings,
+            state.next_string,
+        ) = (
             old.now,
             old.files,
             old.sys_btn,
@@ -112,11 +133,11 @@ impl Engine {
             old.next_string,
         );
         (
-            s.font_size,
-            s.font_type,
-            s.font_effect,
-            s.save_type,
-            s.save_effect,
+            state.font_size,
+            state.font_type,
+            state.font_effect,
+            state.save_type,
+            state.save_effect,
         ) = (
             old.font_size,
             old.font_type,
@@ -124,7 +145,14 @@ impl Engine {
             old.save_type,
             old.save_effect,
         );
-        (s.thumb_file, s.bgv_off, s.pan, s.copies, s.title, s.save_text) = (
+        (
+            state.thumb_file,
+            state.bgv_off,
+            state.pan,
+            state.copies,
+            state.title,
+            state.save_text,
+        ) = (
             old.thumb_file,
             old.bgv_off,
             old.pan,
@@ -133,12 +161,12 @@ impl Engine {
             old.save_text,
         );
         (
-            s.hist,
-            s.hist_rect,
-            s.hist_icon,
-            s.save_font,
-            s.thumb,
-            s.save_rect,
+            state.hist,
+            state.hist_rect,
+            state.hist_icon,
+            state.save_font,
+            state.thumb,
+            state.save_rect,
         ) = (
             old.hist,
             old.hist_rect,
@@ -147,10 +175,10 @@ impl Engine {
             old.thumb,
             old.save_rect,
         );
-        (s.text.fg, s.text.edge, s.mosaic) = (old.text.fg, old.text.edge, old.mosaic);
+        (state.text.fg, state.text.edge, state.mosaic) = (old.text.fg, old.text.edge, old.mosaic);
     }
 
-    pub(super) fn restore(&mut self, f: &SaveFile) {
+    pub(super) fn restore(&mut self, save: &SaveFile) {
         for bus in [Bus::Bgm, Bus::Se, Bus::Voice, Bus::Bgv] {
             self.stop(bus, -1, 0)
         }
@@ -158,23 +186,33 @@ impl Engine {
         playing.into_iter().for_each(|k| self.close_movie(k));
         self.hist_view = None;
         self.thumb = None;
-        self.fx = None;
+        self.effect = None;
         let now = self.state.now;
         // What the file does not cover keeps its current value: settings, shortcuts, layout of lists.
         let old = std::mem::replace(&mut self.state, Self::blank(Vm::new(&self.tables)));
-        let s = &mut self.state;
-        (s.vm, s.now, s.files, s.sys_btn, s.shots, s.font_size) =
-            (old.vm, now, old.files, old.sys_btn, old.shots, old.font_size);
-        (s.font_type, s.font_effect, s.save_type, s.save_effect) =
-            (old.font_type, old.font_effect, old.save_type, old.save_effect);
-        (s.thumb_file, s.bgv_off) = (old.thumb_file, old.bgv_off);
+        let state = &mut self.state;
         (
-            s.hist,
-            s.hist_rect,
-            s.hist_icon,
-            s.save_font,
-            s.thumb,
-            s.save_rect,
+            state.vm,
+            state.now,
+            state.files,
+            state.sys_btn,
+            state.shots,
+            state.font_size,
+        ) = (old.vm, now, old.files, old.sys_btn, old.shots, old.font_size);
+        (
+            state.font_type,
+            state.font_effect,
+            state.save_type,
+            state.save_effect,
+        ) = (old.font_type, old.font_effect, old.save_type, old.save_effect);
+        (state.thumb_file, state.bgv_off) = (old.thumb_file, old.bgv_off);
+        (
+            state.hist,
+            state.hist_rect,
+            state.hist_icon,
+            state.save_font,
+            state.thumb,
+            state.save_rect,
         ) = (
             old.hist,
             old.hist_rect,
@@ -183,23 +221,23 @@ impl Engine {
             old.thumb,
             old.save_rect,
         );
-        (s.text.fg, s.text.edge, s.no_save, s.mosaic) =
-            (old.text.fg, old.text.edge, old.no_save, f.reserved as i32);
-        s.title = f.title;
-        s.save_text = get_str(&f.text).to_vec();
-        s.after = (f.after != u32::MAX).then(|| self.tables.label_id(f.after));
+        (state.text.fg, state.text.edge, state.no_save, state.mosaic) =
+            (old.text.fg, old.text.edge, old.no_save, save.reserved as i32);
+        state.title = save.title;
+        state.save_text = get_str(&save.text).to_vec();
+        state.after = (save.after != u32::MAX).then(|| self.tables.label_id(save.after));
 
-        let vm = &mut s.vm;
-        vm.restore(&f.globals, &f.stack, &f.args, f.base, f.arg_top);
-        (vm.pc, vm.sp) = (f.pc as usize / 4, f.sp as usize);
-        vm.saved = (0..f.pushed.min(32) as usize)
+        let vm = &mut state.vm;
+        vm.restore(&save.globals, &save.stack, &save.args, save.base, save.arg_top);
+        (vm.pc, vm.sp) = (save.pc as usize / 4, save.sp as usize);
+        vm.saved = (0..save.pushed.min(32) as usize)
             .map(|i| {
-                f.arrays
+                save.arrays
                     .get(i * 4096..(i + 1) * 4096)
                     .map_or_else(|| vec![0; 4096], <[i32]>::to_vec)
             })
             .collect();
-        vm.frames = f
+        vm.frames = save
             .calls
             .iter()
             .map(|c| crate::vm::Frame {
@@ -208,28 +246,28 @@ impl Engine {
                 block: Block::None,
             })
             .collect();
-        s.next_string = f.next_string as usize % 8;
-        for (d, b) in s.strings.iter_mut().zip(f.strings.chunks_exact(255)) {
+        state.next_string = save.next_string as usize % 8;
+        for (d, b) in state.strings.iter_mut().zip(save.strings.chunks_exact(255)) {
             *d = get_str(b).to_vec()
         }
-        s.priority = f.base_priority;
+        state.priority = save.base_priority;
 
-        for (g, d) in f.groups.iter().enumerate().filter(|g| g.1.active != 0) {
-            let mut gr = Group {
+        for (g, saved) in save.groups.iter().enumerate().filter(|g| g.1.active != 0) {
+            let mut group = Group {
                 active: true,
-                se: d.se.map(|s| if s == 0 { NONE } else { s }),
+                sounds: saved.se.map(|s| if s == 0 { NONE } else { s }),
                 pushed: -1,
                 onmouse: -1,
                 offmouse: -1,
                 ..Default::default()
             };
-            for (l, k) in d.linked.iter().zip([0, 2, 1, 3]) {
+            for (l, k) in saved.linked.iter().zip([0, 2, 1, 3]) {
                 if *l >= 0 {
                     self.state.linked[k] = Some((g, *l))
                 }
             }
-            for (&i, b) in &d.buttons {
-                let Some(mut s) = self.restore_image(&b.image) else {
+            for (&i, button) in &saved.buttons {
+                let Some(mut s) = self.restore_image(&button.image) else {
                     continue;
                 };
                 // Buttons are cut by their state, a stored cell is only the last one shown.
@@ -238,8 +276,8 @@ impl Engine {
                 }) {
                     s.rect = None
                 }
-                let l = |n: usize| self.tables.label_id(b.link[n]);
-                gr.buttons.insert(
+                let l = |n: usize| self.tables.label_id(button.link[n]);
+                group.buttons.insert(
                     i as i32,
                     Button {
                         click: l(1),
@@ -253,29 +291,29 @@ impl Engine {
                 );
                 self.state.sprites.insert(BTN_SLOT + g as i32 * 128 + i as i32, s);
             }
-            self.state.groups[g] = gr;
+            self.state.groups[g] = group;
         }
-        self.state.select.copy_from_slice(&f.select[..4]);
+        self.state.select.copy_from_slice(&save.select[..4]);
         self.state.select_proc = std::array::from_fn(|i| {
-            if f.select[4 + i] == 0 {
+            if save.select[4 + i] == 0 {
                 0
             } else {
-                self.tables.label_id(f.select[4 + i] as u32)
+                self.tables.label_id(save.select[4 + i] as u32)
             }
         });
-        if f.thread[0] != 0 {
-            self.state.thread = Some((self.tables.label_id(f.thread[3]), f.thread[1] != 0))
+        if save.thread[0] != 0 {
+            self.state.thread = Some((self.tables.label_id(save.thread[3]), save.thread[1] != 0))
         }
-        self.state.shake = f.effects[0].map(|a| Shake {
+        self.state.shake = save.effects[0].map(|a| Shake {
             kind: a[0],
             amp: a[1],
             start: now,
             dur: a[2],
         });
         for i in 0..2 {
-            self.state.weather[i] = f.effects[1 + i].map(|a| Weather::from_words(i, a, now))
+            self.state.weather[i] = save.effects[1 + i].map(|a| Weather::from_words(i, a, now))
         }
-        self.state.raster = f.effects[3].map(|a| {
+        self.state.raster = save.effects[3].map(|a| {
             (
                 a,
                 Wave {
@@ -287,39 +325,49 @@ impl Engine {
                 },
             )
         });
-        self.restore_player(&f.player);
+        self.restore_player(&save.player);
 
-        self.state.faces = f.faces;
-        for (i, d) in f.sprites.iter().enumerate() {
-            let (Some(d), i) = (d, i as i32) else { continue };
+        self.state.faces = save.faces;
+        for (i, stored) in save.sprites.iter().enumerate() {
+            let (Some(d), i) = (stored, i as i32) else {
+                continue;
+            };
             if d.flags & FLAG_MOVIE != 0 {
                 let id = d.image.file as i32;
-                let n = if id & STR != 0 {
+                let name = if id & STR != 0 {
                     sjis(&d.image.name).to_uppercase()
                 } else {
                     self.name(id)
                 };
-                if !self.open_movie(i, &n, d.looped != 0) {
+                if !self.open_movie(i, &name, d.looped != 0) {
                     continue;
                 }
-                let mut s = Sprite::new(Source::Movie(i), id, d.image.info[13] as i32);
-                (s.x, s.y, s.depth, s.color, s.visible, s.name, s.looped) = (
+                let mut movie = Sprite::new(Source::Movie(i), id, d.image.info[13] as i32);
+                (
+                    movie.x,
+                    movie.y,
+                    movie.depth,
+                    movie.color,
+                    movie.visible,
+                    movie.name,
+                    movie.looped,
+                ) = (
                     d.image.attr[0] as i32,
                     d.image.attr[1] as i32,
                     d.image.attr[2] as i32,
                     d.image.attr[19],
                     d.image.info[0] != 0,
-                    n,
+                    name,
                     d.looped != 0,
                 );
                 // The pictures have their own size, so what stretches and blends them has to come back too.
                 let scale = f32::from_bits(d.image.attr[17]);
                 if scale.is_finite() && scale > 0.0 {
-                    s.scale = scale
+                    movie.scale = scale
                 }
-                s.rot = std::array::from_fn(|k| d.image.attr[6 + k] as i32);
-                s.blend = d.image.info[18] as i32;
-                self.state.sprites.insert(i, s);
+                movie.rot = std::array::from_fn(|k| d.image.attr[6 + k] as i32);
+                movie.blend = d.image.info[18] as i32;
+                self.state.sprites.insert(i, movie);
                 continue;
             }
             let Some(mut s) = self.restore_image(&d.image) else {
@@ -351,13 +399,13 @@ impl Engine {
             });
             self.state.sprites.insert(i, s);
         }
-        for (i, d) in f.sprites.iter().enumerate() {
+        for (i, d) in save.sprites.iter().enumerate() {
             let Some(d) = d.as_ref().filter(|d| d.flags & FLAG_MIX != 0) else {
                 continue;
             };
             for (slot, o) in d.ops.iter().enumerate().filter(|o| o.1[0] != 0) {
                 if o[0] & CHILD != 0 {
-                    let Some(a) = f
+                    let Some(a) = save
                         .sprites
                         .get(o[1] as usize)
                         .and_then(Option::as_ref)
@@ -389,12 +437,12 @@ impl Engine {
                 }
             }
         }
-        self.restore_sound(f);
+        self.restore_sound(save);
 
-        self.history = f
+        self.history = save
             .history
             .chunks_exact(save::HISTORY_ENTRY)
-            .take(f.history_count.min(save::HISTORY_LEN as u32) as usize)
+            .take(save.history_count.min(save::HISTORY_LEN as u32) as usize)
             .map(|e| History {
                 name: get_str(&e[..255]).to_vec(),
                 text: get_str(&e[255..510]).to_vec(),
@@ -403,29 +451,41 @@ impl Engine {
             .rev()
             .collect();
 
-        let w = &f.window;
+        let w = &save.window;
         if w.on != 0 {
-            let r = &w.rect;
-            let t = &mut self.state.text;
-            (t.ready, t.size, t.spacing, t.x, t.y, t.w, t.h, t.nx, t.ny) =
-                (true, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
-            t.btn_group = (0..16).contains(&r[8]).then_some(r[8]);
+            let rect = &w.rect;
+            let text_box = &mut self.state.text;
+            (
+                text_box.ready,
+                text_box.size,
+                text_box.spacing,
+                text_box.x,
+                text_box.y,
+                text_box.w,
+                text_box.h,
+                text_box.name_x,
+                text_box.name_y,
+            ) = (
+                true, rect[0], rect[1], rect[2], rect[3], rect[4], rect[5], rect[6], rect[7],
+            );
+            text_box.btn_group = (0..16).contains(&rect[8]).then_some(rect[8]);
             self.state.icon_mode = w.visible as i32;
             // The newest history entry is what the window was showing.
             if let Some(h) = self.history.back() {
-                (t.name, t.body, t.voice) = (h.name.clone(), h.text.clone(), h.voice.clone());
+                (text_box.name, text_box.body, text_box.voice) =
+                    (h.name.clone(), h.text.clone(), h.voice.clone());
                 self.state.text.length = self.text_length(&self.state.text.body);
             }
             if w.mode == 1 {
                 restore_page(&mut self.state.text, w)
             }
             if let Some(b) = &w.base {
-                let mut b = b.clone();
+                let mut image = b.clone();
                 let [file, alpha] = [self.system.config[WINDOW_FILE], self.system.config[WINDOW_ALPHA]];
                 if file != -1 {
-                    b.file = file as u32
+                    image.file = file as u32
                 }
-                if let Some(mut s) = self.restore_image(&b) {
+                if let Some(mut s) = self.restore_image(&image) {
                     if alpha != -1 {
                         s.color = s.color & 0xff_ffff | (alpha.clamp(0, 255) as u32) << 24
                     }
@@ -442,24 +502,24 @@ impl Engine {
                 }
             }
             if let Some(g) = self.state.text.btn_group {
-                for (_, s) in self
+                for (_, sprite) in self
                     .state
                     .sprites
                     .range_mut(BTN_SLOT + g * 128..BTN_SLOT + (g + 1) * 128)
                 {
-                    s.visible = false
+                    sprite.visible = false
                 }
             }
         }
-        self.state.action_cur = f.action as usize % 8;
-        for (d, a) in self.state.actions.iter_mut().zip(&f.actions) {
+        self.state.action_cur = save.action as usize % 8;
+        for (d, a) in self.state.actions.iter_mut().zip(&save.actions) {
             if let Some(b) = a {
                 *d = Self::restore_action(b, now)
             }
         }
     }
 
-    pub(super) fn restore_sound(&mut self, f: &SaveFile) {
+    pub(super) fn restore_sound(&mut self, save: &SaveFile) {
         let name = |e: &Self, id: u32, w: &[u32]| {
             if id as i32 & STR != 0 {
                 sjis(&w.iter().flat_map(|w| w.to_le_bytes()).collect::<Vec<_>>()).to_uppercase()
@@ -467,47 +527,49 @@ impl Engine {
                 e.name(id as i32)
             }
         };
-        for (i, d) in f.bgm.iter().enumerate().filter(|d| d.1[1] != 0) {
-            let n = name(self, d[1], &d[8..16]);
-            let flags = d[2] as i32 & !PAUSED;
+        for (i, saved) in save.bgm.iter().enumerate().filter(|d| d.1[1] != 0) {
+            let n = name(self, saved[1], &saved[8..16]);
+            let flags = saved[2] as i32 & !PAUSED;
             self.play(
                 Bus::Bgm,
                 i as i32,
                 &n,
                 Playing {
-                    file: d[1] as i32,
+                    file: saved[1] as i32,
                     flags,
-                    volume: d[3] as i32,
-                    args: [d[17] as i32, d[18] as i32, d[19] as i32],
+                    volume: saved[3] as i32,
+                    args: [saved[17] as i32, saved[18] as i32, saved[19] as i32],
                     ..Default::default()
                 },
                 2000,
             );
-            if d[2] as i32 & PAUSED != 0 {
+            if saved[2] as i32 & PAUSED != 0 {
                 self.pause(Bus::Bgm, i as i32, true, 0)
             }
         }
-        self.state.se_pan = f.se_wait as i32;
-        for (i, d) in f.se.iter().enumerate().filter(|d| d.1[1] != 0) {
-            let n = name(self, d[1], &d[8..16]);
-            if d[2] & 1 != 0 {
+        self.state.se_pan = save.se_wait as i32;
+        for (i, effect) in save.se.iter().enumerate().filter(|d| d.1[1] != 0) {
+            let n = name(self, effect[1], &effect[8..16]);
+            if effect[2] & 1 != 0 {
                 self.play(
                     Bus::Se,
                     i as i32,
                     &n,
                     Playing {
-                        file: d[1] as i32,
-                        flags: d[2] as i32,
-                        args: [d[3] as i32, 0, 0],
-                        pan: if d[2] & 32 != 0 { d[7] as i32 } else { 0 },
+                        file: effect[1] as i32,
+                        flags: effect[2] as i32,
+                        args: [effect[3] as i32, 0, 0],
+                        pan: if effect[2] & 32 != 0 { effect[7] as i32 } else { 0 },
                         ..Default::default()
                     },
                     2000,
                 );
             }
-            self.state.loaded.insert(i as i32, (d[1] as i32, n, d[3] as i32));
+            self.state
+                .loaded
+                .insert(i as i32, (effect[1] as i32, n, effect[3] as i32));
         }
-        self.state.pan = f
+        self.state.pan = save
             .pan
             .iter()
             .map(|p| {
@@ -522,26 +584,26 @@ impl Engine {
                 )
             })
             .collect();
-        for (i, d) in f.bgv.iter().enumerate() {
+        for (i, voice) in save.bgv.iter().enumerate() {
             let i = i as i32;
-            if d[14] != 0 {
-                let b: Vec<u8> = d[15..19].iter().flat_map(|w| w.to_le_bytes()).collect();
+            if voice[14] != 0 {
+                let b: Vec<u8> = voice[15..19].iter().flat_map(|w| w.to_le_bytes()).collect();
                 self.state.bgv_auto.insert(i, sjis(&b).to_uppercase());
             }
-            if d[1] != 0 && d[2] & 1 != 0 {
-                let n = self.name(d[1] as i32);
+            if voice[1] != 0 && voice[2] & 1 != 0 {
+                let n = self.name(voice[1] as i32);
                 self.play(
                     Bus::Bgv,
                     i,
                     &n,
                     Playing {
-                        file: d[1] as i32,
-                        flags: d[2] as i32,
+                        file: voice[1] as i32,
+                        flags: voice[2] as i32,
                         ..Default::default()
                     },
                     2000,
                 );
-                if d[13] != 0 {
+                if voice[13] != 0 {
                     self.pause(Bus::Bgv, i, true, 0)
                 }
             }

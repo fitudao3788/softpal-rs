@@ -2,8 +2,8 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn choice_command(&mut self, f: u8) {
-        match f {
+    pub(super) fn choice_command(&mut self, function: u8) {
+        match function {
             0 => self.state.select = self.args(),
             // The jump comes back to this command.
             1 if self.fast() && self.end_scene_skip(3) => {}
@@ -54,7 +54,7 @@ impl Engine {
                 let v = self.ext.chosen;
                 self.ret(v)
             }
-            _ => self.unknown_command(6, f),
+            _ => self.unknown_command(6, function),
         }
     }
 }

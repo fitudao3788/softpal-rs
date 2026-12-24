@@ -2,8 +2,8 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn save_command(&mut self, f: u8) {
-        match f {
+    pub(super) fn save_command(&mut self, function: u8) {
+        match function {
             0 => {
                 let [n, newest] = self.args();
                 if self.save(n) && newest != 0 {
@@ -46,17 +46,17 @@ impl Engine {
             6 | 0x10 => {
                 let [i, n, x, y] = self.args();
                 let Some(s) = self.read_save(n) else { return };
-                let t = if f == 6 {
+                let t = if function == 6 {
                     self.text(s.title)
                 } else {
                     crate::save::get_str(&s.text).to_vec()
                 };
                 let (size, (w, h)) = (self.state.save_font.0.clamp(6, 100), self.state.save_rect);
-                let t = match self.assets.font(self.state.save_type) {
-                    Some(font) if f == 0x10 => crate::font::wrap(&font, &t, size, w as i32, h as i32),
+                let text = match self.assets.font(self.state.save_type) {
+                    Some(font) if function == 0x10 => crate::font::wrap(&font, &t, size, w as i32, h as i32),
                     _ => t,
                 };
-                self.label(i, t, x, y, (w, h))
+                self.label(i, text, x, y, (w, h))
             }
             7 => {
                 let [v] = self.args();
@@ -64,13 +64,13 @@ impl Engine {
             }
             8 => {
                 let [n, y, m, d, w] = self.args();
-                if let Some(t) = self.save_time(n) {
+                if let Some(date) = self.save_time(n) {
                     use chrono::Datelike;
                     for (k, v) in [
-                        (y, t.year()),
-                        (m, t.month() as i32),
-                        (d, t.day() as i32),
-                        (w, t.weekday().num_days_from_sunday() as i32),
+                        (y, date.year()),
+                        (m, date.month() as i32),
+                        (d, date.day() as i32),
+                        (w, date.weekday().num_days_from_sunday() as i32),
                     ] {
                         self.state.vm.array_set(k, v)
                     }
@@ -88,7 +88,7 @@ impl Engine {
             0xd | 0xe => {
                 let [i, n, x, y, kind] = self.args();
                 let Some(t) = self.save_time(n) else { return };
-                let s = match (f, kind) {
+                let shown = match (function, kind) {
                     (0xd, 0) => t.format("%H:%M:%S"),
                     (0xd, _) => t.format("%H:%M"),
                     (_, 0) => t.format("%Y/%m/%d"),
@@ -108,7 +108,7 @@ impl Engine {
                 }
                 self.label(
                     i,
-                    s.into_bytes(),
+                    shown.into_bytes(),
                     x,
                     y + if wide { size / 7 } else { 0 },
                     (self.state.save_rect.0, size.clamp(6, 100) as u32 + 6),
@@ -204,7 +204,7 @@ impl Engine {
                 let [n] = self.args();
                 self.state.thumb_file = (n != NONE).then(|| self.name(n))
             }
-            _ => self.unknown_command(0xa, f),
+            _ => self.unknown_command(0xa, function),
         }
     }
 }

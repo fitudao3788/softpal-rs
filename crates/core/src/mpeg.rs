@@ -26,7 +26,7 @@ pub struct Video<R> {
     buf: Vec<u8>,
     at: usize,
     eof: bool,
-    t: Tables,
+    tables: Tables,
     matrix: [[u8; 64]; 2],
     header: Header,
     /// Older and newer reference, and the picture being decoded.
@@ -50,7 +50,7 @@ impl<R: Read + Seek> Video<R> {
             buf: vec![],
             at: 0,
             eof: false,
-            t: Tables::new(),
+            tables: Tables::new(),
             matrix: [INTRA_MATRIX, [16; 64]],
             header: Header::default(),
             past: Picture::default(),
@@ -103,25 +103,25 @@ impl<R: Read + Seek> Video<R> {
         }
     }
     fn sequence(&mut self, d: std::ops::Range<usize>) -> Option<()> {
-        let mut b = Bits {
-            d: &self.buf[d],
+        let mut bits = Bits {
+            data: &self.buf[d],
             at: 0,
         };
-        let (w, h) = (b.get(12) as usize, b.get(12) as usize);
-        b.get(4);
+        let (w, h) = (bits.get(12) as usize, bits.get(12) as usize);
+        bits.get(4);
         let rate = [0, 23976, 24000, 25000, 29970, 30000, 50000, 59940, 60000]
-            .get(b.get(4) as usize)
+            .get(bits.get(4) as usize)
             .copied()
             .filter(|r| *r != 0)?;
-        b.get(18 + 1 + 10 + 1);
+        bits.get(18 + 1 + 10 + 1);
         if w == 0 || h == 0 {
             return None;
         }
         for (i, default) in [INTRA_MATRIX, [16; 64]].into_iter().enumerate() {
             self.matrix[i] = default;
-            if b.get(1) != 0 {
+            if bits.get(1) != 0 {
                 for z in ZIGZAG {
-                    self.matrix[i][z as usize] = b.get(8) as u8
+                    self.matrix[i][z as usize] = bits.get(8) as u8
                 }
             }
         }
@@ -129,13 +129,13 @@ impl<R: Read + Seek> Video<R> {
         if self.size != (w, h) {
             self.size = (w, h);
             let (s, r) = (w.div_ceil(16) * 16, h.div_ceil(16) * 16);
-            let p = Picture {
+            let picture = Picture {
                 planes: [vec![0; s * r], vec![128; s * r / 4], vec![128; s * r / 4]],
                 stride: s,
                 width: w,
                 height: h,
             };
-            (self.past, self.next, self.cur) = (p.clone(), p.clone(), p);
+            (self.past, self.next, self.cur) = (picture.clone(), picture.clone(), picture);
             (self.open, self.waiting, self.refs) = (false, false, 0);
         }
         Some(())
@@ -174,18 +174,18 @@ impl<R: Read + Seek> Video<R> {
                     self.sequence(s + 1..e);
                 }
                 0 if self.size.0 != 0 => {
-                    let mut b = Bits {
-                        d: &self.buf[s + 1..e],
+                    let mut bits = Bits {
+                        data: &self.buf[s + 1..e],
                         at: 10,
                     };
                     let mut h = Header {
-                        kind: b.get(3),
+                        kind: bits.get(3),
                         ..Default::default()
                     };
-                    b.get(16);
+                    bits.get(16);
                     for i in 0..(h.kind as usize).saturating_sub(1).min(2) {
-                        h.full[i] = b.get(1) != 0;
-                        h.size[i] = b.get(3).max(1) - 1
+                        h.full[i] = bits.get(1) != 0;
+                        h.size[i] = bits.get(3).max(1) - 1
                     }
                     self.header = h;
                     // Pictures without their references (after a cut) cannot be decoded.
@@ -204,20 +204,20 @@ impl<R: Read + Seek> Video<R> {
                     } else {
                         [&self.next, &self.next]
                     };
-                    let mut sl = Slice {
-                        t: &self.t,
-                        h: self.header,
+                    let mut slice = Slice {
+                        tables: &self.tables,
+                        header: self.header,
                         cols,
                         rows,
                         matrix: &self.matrix,
                         out: &mut self.cur,
                         refs,
-                        q: 0,
+                        quantizer: 0,
                         dc: [128; 3],
-                        mv: [[0; 2]; 2],
+                        motion: [[0; 2]; 2],
                         block: [0; 64],
                     };
-                    sl.decode(&self.buf[s + 1..e], code as usize - 1);
+                    slice.decode(&self.buf[s + 1..e], code as usize - 1);
                 }
                 _ => {}
             }
@@ -233,7 +233,7 @@ impl<R: Read + Seek> Video<R> {
 impl Picture {
     /// Converts to BGRX (BT.601, video range), scaled to `w` x `h`.
     pub fn to_bgrx(&self, w: usize, h: usize) -> Vec<u8> {
-        let mut o = vec![0; w * h * 4];
+        let mut bgrx = vec![0; w * h * 4];
         let same = (w, h) == (self.width, self.height);
         let line = |y: usize, out: &mut [u8]| {
             let (l, c) = (&self.planes[0][y * self.stride..], y / 2 * self.stride / 2);
@@ -260,10 +260,10 @@ impl Picture {
             }
         };
         if same && w % 2 == 0 {
-            for (y, out) in o.chunks_exact_mut(w * 4).enumerate() {
+            for (y, out) in bgrx.chunks_exact_mut(w * 4).enumerate() {
                 line(y, out)
             }
-            return o;
+            return bgrx;
         }
         // Bilinear, in 1/256 steps, sampling at pixel centres.
         let sw = self.width.next_multiple_of(2);
@@ -274,7 +274,7 @@ impl Picture {
             (p >> 8, (p >> 8).wrapping_add(1).min(m - 1), p & 255)
         };
         let xs: Vec<_> = (0..w).map(|x| pos(x, w, self.width)).collect();
-        for (y, out) in o.chunks_exact_mut(w * 4).enumerate() {
+        for (y, out) in bgrx.chunks_exact_mut(w * 4).enumerate() {
             let (a, b, f) = pos(y, h, self.height);
             for n in [a, b] {
                 if have[n & 1] != n {
@@ -291,7 +291,7 @@ impl Picture {
                 }
             }
         }
-        o
+        bgrx
     }
 }
 

@@ -11,25 +11,31 @@ impl Engine {
             self.push_volumes()
         }
         self.fade_volumes();
-        for s in self.state.sprites.values_mut() {
-            s.act = Offset::default();
-            let at = (s.x + s.ox, s.y + s.oy);
-            if let Some(a) = &mut s.anim
-                && !s.anim_pending
+        for sprite in self.state.sprites.values_mut() {
+            sprite.act = Offset::default();
+            let at = (sprite.x + sprite.ox, sprite.y + sprite.oy);
+            if let Some(a) = &mut sprite.anim
+                && !sprite.anim_pending
             {
-                s.anim_off = a.update(now, at)
+                sprite.anim_off = a.update(now, at)
             }
-            if s.wave.as_ref().is_some_and(|w| w.at(now).is_none()) {
-                s.wave = None
+            if sprite.wave.as_ref().is_some_and(|w| w.at(now).is_none()) {
+                sprite.wave = None
             }
-            if s.shake
+            if sprite
+                .shake
                 .as_ref()
                 .is_some_and(|k| k.dur >= 0 && now >= k.start + k.dur as u64)
             {
-                s.shake = None
+                sprite.shake = None
             }
-            if !s.closing && s.trans.as_ref().is_some_and(|t| now >= t.start + t.dur as u64) {
-                s.trans = None
+            if !sprite.closing
+                && sprite
+                    .trans
+                    .as_ref()
+                    .is_some_and(|t| now >= t.start + t.dur as u64)
+            {
+                sprite.trans = None
             }
         }
         self.state
@@ -58,12 +64,12 @@ impl Engine {
             self.update_action(n)
         }
         self.follow_parents();
-        let t = &self.state.text;
-        let on = if !t.visible || t.body.is_empty() {
+        let text_box = &self.state.text;
+        let on = if !text_box.visible || text_box.body.is_empty() {
             0
         } else if self.skip {
             2
-        } else if !t.icon {
+        } else if !text_box.icon {
             0
         } else if self.auto {
             3
@@ -95,78 +101,85 @@ impl Engine {
         }
     }
 
-    pub(super) fn update_action(&mut self, n: usize) {
+    pub(super) fn update_action(&mut self, index: usize) {
         let now = self.state.now;
-        if self.state.actions[n].mode == 0 {
+        if self.state.actions[index].mode == 0 {
             return;
         }
-        let a = self.state.actions[n].clone();
-        let t = now.saturating_sub(a.start);
+        let running = self.state.actions[index].clone();
+        let elapsed = now.saturating_sub(running.start);
         let mut end = 0u64;
-        for (&line, secs) in &a.lines {
+        for (&line, secs) in &running.lines {
             let mut at = 0u64;
-            for (i, s) in secs.iter().enumerate() {
-                let (s0, s1) = (at, at + s.dur as u64);
+            for (i, section) in secs.iter().enumerate() {
+                let (s0, s1) = (at, at + section.dur as u64);
                 at = s1;
-                if t < s0 || a.done.contains(&(line, i)) {
+                if elapsed < s0 || running.done.contains(&(line, i)) {
                     continue;
                 }
-                if s.kind == 9 && !a.done.contains(&(line, 100 + i)) {
+                if section.kind == 9 && !running.done.contains(&(line, 100 + i)) {
                     // Sounds start with their section.
-                    self.state.actions[n].done.push((line, 100 + i));
-                    if let Some((file, name, kind)) = self.state.loaded.get(&s.target).cloned() {
+                    self.state.actions[index].done.push((line, 100 + i));
+                    if let Some((file, name, kind)) = self.state.loaded.get(&section.target).cloned() {
                         self.effect(
-                            s.target,
+                            section.target,
                             file,
                             &name,
-                            s.p[0] & 1 | if s.p[1] != 0 { 4 } else { 0 },
-                            s.p[1],
+                            section.params[0] & 1 | if section.params[1] != 0 { 4 } else { 0 },
+                            section.params[1],
                             kind,
                         )
                     }
                 }
-                if t >= s1 {
-                    self.apply(s, 1.0, true);
-                    self.state.actions[n].done.push((line, i));
+                if elapsed >= s1 {
+                    self.apply(section, 1.0, true);
+                    self.state.actions[index].done.push((line, i));
                 } else {
-                    self.apply(s, (t - s0) as f32 / s.dur.max(1) as f32, false);
+                    self.apply(section, (elapsed - s0) as f32 / section.dur.max(1) as f32, false);
                 }
             }
             end = end.max(at);
         }
-        if t >= end {
-            let ac = &mut self.state.actions[n];
-            if a.mode == 3 && a.loops != 1 && end > 0 {
-                (ac.start, ac.loops) = (now, if a.loops > 0 { a.loops - 1 } else { a.loops });
-                ac.done.clear();
+        if elapsed >= end {
+            let action = &mut self.state.actions[index];
+            if running.mode == 3 && running.loops != 1 && end > 0 {
+                (action.start, action.loops) = (
+                    now,
+                    if running.loops > 0 {
+                        running.loops - 1
+                    } else {
+                        running.loops
+                    },
+                );
+                action.done.clear();
             } else {
-                *ac = Action::default()
+                *action = Action::default()
             }
         }
     }
 
     pub(super) fn finish_action(&mut self, n: usize) {
-        let a = std::mem::take(&mut self.state.actions[n]);
-        if a.mode == 0 {
+        let action = std::mem::take(&mut self.state.actions[n]);
+        if action.mode == 0 {
             return;
         }
-        for (&l, secs) in &a.lines {
+        for (&l, secs) in &action.lines {
             for (i, s) in secs.iter().enumerate() {
-                if !a.done.contains(&(l, i)) {
+                if !action.done.contains(&(l, i)) {
                     self.apply(s, 1.0, true)
                 }
             }
         }
     }
 
-    pub(super) fn apply(&mut self, s: &Section, t: f32, commit: bool) {
-        let p = s.p;
+    pub(super) fn apply(&mut self, section: &Section, time: f32, commit: bool) {
+        let params = section.params;
         let jitter = (self.random() % 2001) as f32 / 1000.0 - 1.0;
         let jitter2 = (self.random() % 2001) as f32 / 1000.0 - 1.0;
-        if s.kind == 9 {
+        if section.kind == 9 {
             return;
         }
-        let slot = self.slot(s.target);
+        let slot = self.slot(section.target);
         let whole = self
             .state
             .sprites
@@ -182,48 +195,58 @@ impl Engine {
         let Some(sp) = self.state.sprites.get_mut(&slot) else {
             return;
         };
-        let mut o = Offset::default();
-        let k = match s.kind {
-            6 => ease(p[1] as u8, t),
-            7 => ease(2, t),
-            8 => ease(1, t),
-            13 | 14 | 16 => ease(p[0] as u8, t),
-            18 | 19 => ease(p[9] as u8, t),
-            15 => ease(3, t),
-            _ => t,
+        let mut offset = Offset::default();
+        let progress = match section.kind {
+            6 => ease(params[1] as u8, time),
+            7 => ease(2, time),
+            8 => ease(1, time),
+            13 | 14 | 16 => ease(params[0] as u8, time),
+            18 | 19 => ease(params[9] as u8, time),
+            15 => ease(3, time),
+            _ => time,
         };
-        match s.kind {
-            0 | 7 | 8 | 15 => (o.x, o.y) = (p[0] as f32 * k, p[1] as f32 * k),
+        match section.kind {
+            0 | 7 | 8 | 15 => {
+                (offset.x, offset.y) = (params[0] as f32 * progress, params[1] as f32 * progress)
+            }
             1 if !commit => {
-                let a = p[1] as f32 * (1.0 - t);
-                o.rough = true;
-                if p[0] != 0 {
-                    o.x = a * jitter
+                let a = params[1] as f32 * (1.0 - time);
+                offset.rough = true;
+                if params[0] != 0 {
+                    offset.x = a * jitter
                 }
-                if p[0] != 1 {
-                    o.y = a * jitter2
+                if params[0] != 1 {
+                    offset.y = a * jitter2
                 }
             }
-            2 => o.alpha = p[0] as f32 * k,
-            4 => o.rot = p[2] as f32 * k,
-            5 => o.scale = p[0] as f32 / 100.0 * k,
-            6 => o.x = (Self::pos_x(p[0], width) - sp.x) as f32 * k,
+            2 => offset.alpha = params[0] as f32 * progress,
+            4 => offset.rot = params[2] as f32 * progress,
+            5 => offset.scale = params[0] as f32 / 100.0 * progress,
+            6 => offset.x = (Self::pos_x(params[0], width) - sp.x) as f32 * progress,
             10 => {
                 // One pixel per interval in a straight line.
-                let (x, y) = (p[0] as f32, p[1] as f32);
+                let (x, y) = (params[0] as f32, params[1] as f32);
                 let len = x.hypot(y);
                 if len > 0.0 {
-                    let d = (t * s.dur as f32 / p[2].max(1) as f32).floor().min(len) / len;
-                    (o.x, o.y) = ((x * d).trunc(), (y * d).trunc())
+                    let d = (time * section.dur as f32 / params[2].max(1) as f32)
+                        .floor()
+                        .min(len)
+                        / len;
+                    (offset.x, offset.y) = ((x * d).trunc(), (y * d).trunc())
                 }
             }
             11 => {
-                sp.cell = (p[0], p[1]);
+                sp.cell = (params[0], params[1]);
                 sp.rect = None;
                 return;
             }
             12 => {
-                sp.rect = Some([p[0], p[1], p[0].saturating_add(p[2]), p[1].saturating_add(p[3])]);
+                sp.rect = Some([
+                    params[0],
+                    params[1],
+                    params[0].saturating_add(params[2]),
+                    params[1].saturating_add(params[3]),
+                ]);
                 return;
             }
             16 => {
@@ -233,41 +256,41 @@ impl Engine {
                     (sp.cell.0 + 1) * whole.0,
                     (sp.cell.1 + 1) * whole.1,
                 ]);
-                let r = std::array::from_fn(|i| r[i] + (p[1 + i] as f32 * k).round() as i32);
+                let rect = std::array::from_fn(|i| r[i] + (params[1 + i] as f32 * progress).round() as i32);
                 if commit {
-                    sp.rect = Some(r)
+                    sp.rect = Some(rect)
                 } else {
-                    sp.act.rect = Some(r)
+                    sp.act.rect = Some(rect)
                 }
                 return;
             }
             17 => {
-                for (o, p) in o.color.iter_mut().zip(p) {
-                    *o = p as f32 * k
+                for (o, p) in offset.color.iter_mut().zip(params) {
+                    *o = p as f32 * progress
                 }
             }
             18 | 19 => {
-                let c = crate::anim::Orbit {
-                    at: [p[0], p[1], p[2], p[3]],
-                    delta: [p[4], p[5], p[6], p[7]],
+                let orbit = crate::anim::Orbit {
+                    at: [params[0], params[1], params[2], params[3]],
+                    delta: [params[4], params[5], params[6], params[7]],
                 };
-                if !commit || s.kind == 18 {
-                    (o.x, o.y) = c.point(k)
+                if !commit || section.kind == 18 {
+                    (offset.x, offset.y) = orbit.point(progress)
                 }
             }
-            13 => o.scale = p[1] as f32 / 100.0 * k,
-            14 => o.rot = p[3] as f32 * k,
+            13 => offset.scale = params[1] as f32 / 100.0 * progress,
+            14 => offset.rot = params[3] as f32 * progress,
             _ => return,
         }
         if commit {
-            sp.x += o.x.round() as i32;
-            sp.y += o.y.round() as i32;
-            sp.scale += o.scale;
-            sp.rot[2] += o.rot as i32;
-            let a = ((sp.color >> 24) as f32 + o.alpha).round().clamp(0.0, 255.0) as u32;
-            sp.color = tinted(sp.color & 0xff_ffff | a << 24, o.color);
+            sp.x += offset.x.round() as i32;
+            sp.y += offset.y.round() as i32;
+            sp.scale += offset.scale;
+            sp.rot[2] += offset.rot as i32;
+            let a = ((sp.color >> 24) as f32 + offset.alpha).round().clamp(0.0, 255.0) as u32;
+            sp.color = tinted(sp.color & 0xff_ffff | a << 24, offset.color);
         } else {
-            sp.act.add(&o, 1.0)
+            sp.act.add(&offset, 1.0)
         }
     }
 
@@ -286,7 +309,12 @@ impl Engine {
                 .lines
                 .entry(line)
                 .or_default()
-                .push(Section { kind, target, p, dur })
+                .push(Section {
+                    kind,
+                    target,
+                    params: p,
+                    dur,
+                })
         }
     }
 
@@ -302,12 +330,12 @@ impl Engine {
         let [n, time] = self.args();
         let Some(n) = self.action_index(n) else { return };
         let (now, instant) = (self.state.now, !self.effects() || self.fast());
-        let a = &mut self.state.actions[n];
-        if a.mode != 0 {
+        let action = &mut self.state.actions[n];
+        if action.mode != 0 {
             return;
         }
-        (a.mode, a.start, a.loops) = (mode, now, if mode == 3 { time } else { 0 });
-        a.done.clear();
+        (action.mode, action.start, action.loops) = (mode, now, if mode == 3 { time } else { 0 });
+        action.done.clear();
         if instant && mode != 3 {
             self.finish_action(n)
         } else if mode == 2 {

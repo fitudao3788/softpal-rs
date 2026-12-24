@@ -19,9 +19,9 @@ mod text;
 mod waits;
 
 impl Engine {
-    pub(super) fn syscall(&mut self, c: u8, f: u8) {
+    pub(super) fn run_command(&mut self, category: u8, function: u8) {
         if self.trace {
-            let (n, s) = self.names.get(&(c, f)).copied().unwrap_or((0, "?"));
+            let (n, s) = self.names.get(&(category, function)).copied().unwrap_or((0, "?"));
             let sp = self.state.vm.sp;
             let mut vm = self.state.vm.clone();
             let a: Vec<String> = (0..n.min(sp))
@@ -43,44 +43,44 @@ impl Engine {
                 })
                 .collect();
             eprintln!(
-                "{:>8} @{:<8} sp{sp} {c:x}:{f:x} {s}({})",
+                "{:>8} @{:<8} sp{sp} {category:x}:{function:x} {s}({})",
                 self.state.now,
                 self.state.vm.pc,
                 a.join(", ")
             );
         }
-        match c {
-            2 => self.text_command(f),
-            3 => self.sprite_command(f),
-            4 => self.music_command(f),
-            5 => self.sound_effect_command(f),
-            6 => self.choice_command(f),
-            7 => self.wait_command(f),
-            8 => self.button_command(f),
-            9 => self.system_command(f),
-            0xa => self.save_command(f),
-            0xb => self.movie_command(f),
-            0xc => self.shortcut_command(f),
-            0xd => self.voice_command(f),
-            0xe => self.history_command(f),
-            0xf => self.debug_command(f),
-            0x10 => self.effect_command(f),
-            0x11 => self.action_command(f),
-            0x12 => self.content_command(f),
-            0x13 => self.raster_command(f),
-            0x14 => self.number_command(f),
-            0x15 => self.thread_command(f),
-            0x16 => self.transition_command(f),
-            0x17 => self.notice_command(f),
-            _ => self.unknown_command(c, f),
+        match category {
+            2 => self.text_command(function),
+            3 => self.sprite_command(function),
+            4 => self.music_command(function),
+            5 => self.sound_effect_command(function),
+            6 => self.choice_command(function),
+            7 => self.wait_command(function),
+            8 => self.button_command(function),
+            9 => self.system_command(function),
+            0xa => self.save_command(function),
+            0xb => self.movie_command(function),
+            0xc => self.shortcut_command(function),
+            0xd => self.voice_command(function),
+            0xe => self.history_command(function),
+            0xf => self.debug_command(function),
+            0x10 => self.effect_command(function),
+            0x11 => self.action_command(function),
+            0x12 => self.content_command(function),
+            0x13 => self.raster_command(function),
+            0x14 => self.number_command(function),
+            0x15 => self.thread_command(function),
+            0x16 => self.transition_command(function),
+            0x17 => self.notice_command(function),
+            _ => self.unknown_command(category, function),
         }
     }
 
-    fn unknown_command(&mut self, c: u8, f: u8) {
-        let n = self.names.get(&(c, f)).map_or(0, |n| n.0);
+    fn unknown_command(&mut self, category: u8, function: u8) {
+        let n = self.names.get(&(category, function)).map_or(0, |n| n.0);
         (0..n).for_each(|_| {
             self.state.vm.pop();
         });
-        self.note(c, f);
+        self.note(category, function);
     }
 }

@@ -25,13 +25,13 @@ pub(super) struct Atlas {
 }
 
 pub(super) fn texture(
-    d: &Device,
+    device: &Device,
     width: u32,
     height: u32,
     format: TextureFormat,
     more: TextureUsages,
 ) -> Texture {
-    d.create_texture(&TextureDescriptor {
+    device.create_texture(&TextureDescriptor {
         label: None,
         size: Extent3d {
             width,
@@ -49,13 +49,13 @@ pub(super) fn texture(
 }
 
 pub(super) fn bind(
-    d: &Device,
+    device: &Device,
     layout: &BindGroupLayout,
     screen: &Buffer,
-    t: &Texture,
+    texture: &Texture,
     second: &TextureView,
 ) -> BindGroup {
-    d.create_bind_group(&BindGroupDescriptor {
+    device.create_bind_group(&BindGroupDescriptor {
         label: None,
         layout,
         entries: &[
@@ -65,7 +65,7 @@ pub(super) fn bind(
             },
             BindGroupEntry {
                 binding: 1,
-                resource: BindingResource::TextureView(&t.create_view(&Default::default())),
+                resource: BindingResource::TextureView(&texture.create_view(&Default::default())),
             },
             BindGroupEntry {
                 binding: 2,
@@ -81,22 +81,22 @@ impl Gpu {
         &mut self,
         what: &Shared<T>,
         (w, h): (u32, u32),
-        px: &[u8],
+        pixels: &[u8],
     ) -> Result<usize, String> {
         let key = Arc::as_ptr(&what.0) as *const u8 as usize;
-        if let Some(e) = self.held.get_mut(&key).filter(|e| (e.alive)()) {
+        if let Some(e) = self.held.get_mut(&key).filter(|known| (known.alive)()) {
             e.used = self.clock;
             return Ok(key);
         }
         if w.max(h) > self.device.limits().max_texture_dimension_2d
-            || px.len() != (w * h * 4) as usize
-            || px.is_empty()
+            || pixels.len() != (w * h * 4) as usize
+            || pixels.is_empty()
         {
             return Err(format!("{w}x{h} の画像をGPUで扱えません"));
         }
         let weak = Arc::downgrade(&what.0);
         let alive = Box::new(move || weak.strong_count() > 0);
-        let mut e = match self.spare.iter().position(|s| s.size == (w, h)) {
+        let mut held = match self.spare.iter().position(|s| s.size == (w, h)) {
             Some(i) => self.spare.swap_remove(i),
             None => {
                 let tex = texture(&self.device, w, h, CANVAS, TextureUsages::empty());
@@ -109,9 +109,9 @@ impl Gpu {
                 }
             }
         };
-        (e.alive, e.used) = (alive, self.clock);
-        self.upload(&e.tex, (0, 0), (w, h), 4, px);
-        self.held.insert(key, e);
+        (held.alive, held.used) = (alive, self.clock);
+        self.upload(&held.tex, (0, 0), (w, h), 4, pixels);
+        self.held.insert(key, held);
         Ok(key)
     }
 
@@ -136,7 +136,7 @@ impl Gpu {
         (x, y): (u32, u32),
         (w, h): (u32, u32),
         bytes: u32,
-        px: &[u8],
+        pixels: &[u8],
     ) {
         self.queue.write_texture(
             TexelCopyTextureInfo {
@@ -145,7 +145,7 @@ impl Gpu {
                 origin: Origin3d { x, y, z: 0 },
                 aspect: TextureAspect::All,
             },
-            px,
+            pixels,
             TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(w * bytes),
@@ -184,14 +184,14 @@ impl Gpu {
     }
 
     /// Puts all glyphs of the picture into the atlas, which starts over once it is full.
-    pub(super) fn glyphs(&mut self, f: &Frame) -> Result<(), String> {
+    pub(super) fn glyphs(&mut self, frame: &Frame) -> Result<(), String> {
         for again in [false, true] {
             if again {
                 let a = &mut self.atlas;
                 a.map.clear();
                 (a.x, a.y, a.row) = (0, 0, 0)
             }
-            let all = f
+            let all = frame
                 .layers
                 .iter()
                 .filter_map(|l| {
@@ -209,12 +209,12 @@ impl Gpu {
         Err("文字が多すぎます".into())
     }
 
-    pub(super) fn glyph(&mut self, m: &Shared<Mask>) -> bool {
-        let key = Arc::as_ptr(&m.0) as usize;
+    pub(super) fn glyph(&mut self, mask: &Shared<Mask>) -> bool {
+        let key = Arc::as_ptr(&mask.0) as usize;
         if self.atlas.map.get(&key).is_some_and(|e| e.0.strong_count() > 0) {
             return true;
         }
-        let (w, h) = (m.w as u32, m.h as u32);
+        let (w, h) = (mask.w as u32, mask.h as u32);
         let a = &mut self.atlas;
         if a.x + w > ATLAS {
             (a.x, a.y, a.row) = (0, a.y + a.row, 0)
@@ -224,8 +224,8 @@ impl Gpu {
         }
         let at = (a.x, a.y);
         (a.x, a.row) = (a.x + w, a.row.max(h));
-        a.map.insert(key, (Arc::downgrade(&m.0), at.0, at.1));
-        self.upload(&self.atlas.tex, at, (w, h), 1, &m.a);
+        a.map.insert(key, (Arc::downgrade(&mask.0), at.0, at.1));
+        self.upload(&self.atlas.tex, at, (w, h), 1, &mask.alpha);
         true
     }
 }

@@ -2,8 +2,8 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn debug_command(&mut self, f: u8) {
-        match f {
+    pub(super) fn debug_command(&mut self, function: u8) {
+        match function {
             0 => {
                 let [t] = self.args();
                 if self.debug {
@@ -48,7 +48,7 @@ impl Engine {
                 let v = self.state.vm.arg_top();
                 self.ret(v)
             }
-            _ => self.unknown_command(0xf, f),
+            _ => self.unknown_command(0xf, function),
         }
     }
 }

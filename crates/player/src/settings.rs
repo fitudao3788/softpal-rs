@@ -88,7 +88,7 @@ pub struct Settings {
 
 impl Settings {
     pub fn load(dir: &Path) -> Self {
-        let mut s = Self {
+        let mut settings = Self {
             file: dir.join("softpal-rs.cfg"),
             choice: Choice::Auto,
             scaler: Scaler::default(),
@@ -96,22 +96,25 @@ impl Settings {
             rate: Rate::Screen,
             sync: true,
         };
-        for l in std::fs::read_to_string(&s.file).unwrap_or_default().lines() {
+        for l in std::fs::read_to_string(&settings.file)
+            .unwrap_or_default()
+            .lines()
+        {
             match l.split_once('=') {
-                Some(("gpu", v)) => s.choice = Choice::parse(v),
-                Some(("scale", v)) => s.scaler = parse_scaler(v).unwrap_or_default(),
+                Some(("gpu", v)) => settings.choice = Choice::parse(v),
+                Some(("scale", v)) => settings.scaler = parse_scaler(v).unwrap_or_default(),
                 Some(("sharp", v)) => {
-                    s.sharp = v
+                    settings.sharp = v
                         .trim()
                         .parse()
                         .map_or(SHARP, |p: f32| (p / 100.0).clamp(0.0, 1.0))
                 }
-                Some(("fps", v)) => s.rate = Rate::parse(v).unwrap_or(Rate::Screen),
-                Some(("vsync", v)) => s.sync = parse_switch(v).unwrap_or(true),
+                Some(("fps", v)) => settings.rate = Rate::parse(v).unwrap_or(Rate::Screen),
+                Some(("vsync", v)) => settings.sync = parse_switch(v).unwrap_or(true),
                 _ => {}
             }
         }
-        s
+        settings
     }
     pub fn store(&self) {
         let scale = match self.scaler {
@@ -121,7 +124,7 @@ impl Settings {
         if let Some(d) = self.file.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        if let Err(e) = std::fs::write(
+        if let Err(error) = std::fs::write(
             &self.file,
             format!(
                 "gpu={}\nscale={scale}\nsharp={:.0}\nfps={}\nvsync={}\n",
@@ -131,7 +134,7 @@ impl Settings {
                 if self.sync { "on" } else { "off" }
             ),
         ) {
-            eprintln!("{}: {e}", self.file.display())
+            eprintln!("{}: {error}", self.file.display())
         }
     }
 }

@@ -2,8 +2,8 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn shortcut_command(&mut self, f: u8) {
-        match f {
+    pub(super) fn shortcut_command(&mut self, function: u8) {
+        match function {
             0 => {
                 let [k, l, _] = self.args();
                 self.state.sys_btn.insert(k, (l, true));
@@ -24,7 +24,7 @@ impl Engine {
                     }
                 }
             }
-            _ => self.unknown_command(0xc, f),
+            _ => self.unknown_command(0xc, function),
         }
     }
 }

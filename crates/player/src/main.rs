@@ -65,8 +65,8 @@ fn run() -> Result<(), String> {
     if let Some(c) = &opt.gpu {
         settings.choice = c.clone()
     }
-    if let Some(s) = opt.scaler {
-        settings.scaler = s
+    if let Some(scaler) = opt.scaler {
+        settings.scaler = scaler
     }
     if let Some(r) = opt.rate {
         settings.rate = r

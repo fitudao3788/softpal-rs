@@ -46,15 +46,15 @@ pub(super) fn mosaic(from: &[u32], to: &mut [u32], n: u32) {
 }
 
 /// One pass of the soft filter over a frame.
-pub fn soften_frame(px: &mut [u32]) {
-    let mut i = Image {
+pub fn soften_frame(pixels: &mut [u32]) {
+    let mut image = Image {
         width: width(),
         height: height(),
-        bgra: px.iter().flat_map(|p| p.to_le_bytes()).collect(),
+        bgra: pixels.iter().flat_map(|p| p.to_le_bytes()).collect(),
         ..Default::default()
     };
-    soften(&mut i);
-    for (d, s) in px.iter_mut().zip(i.bgra.as_chunks::<4>().0) {
+    soften(&mut image);
+    for (d, s) in pixels.iter_mut().zip(image.bgra.as_chunks::<4>().0) {
         *d = u32::from_le_bytes(*s)
     }
 }
@@ -78,12 +78,12 @@ pub(super) fn ripple(out: &mut [u32], [t, x, y]: [f32; 3]) {
 }
 
 /// Rule transition: `mask` pixels below the falling threshold `th` still show the old frame.
-pub(super) fn rule(from: &[u32], to: &mut [u32], mask: &Surface, th: u32) {
+pub(super) fn rule(from: &[u32], to: &mut [u32], mask: &Surface, threshold: u32) {
     let (mw, mh) = (mask.img.width as usize, mask.img.height as usize);
     if mw == 0 || mh == 0 {
         return;
     }
-    let th = th.min(255) as i32;
+    let th = threshold.min(255) as i32;
     let (w, h) = (width() as usize, height() as usize);
     to.par_chunks_mut(w).enumerate().for_each(|(y, row)| {
         let sy = y * mh / h;

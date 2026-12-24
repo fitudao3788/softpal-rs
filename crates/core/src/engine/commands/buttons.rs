@@ -2,16 +2,16 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn button_command(&mut self, f: u8) {
+    pub(super) fn button_command(&mut self, function: u8) {
         let now = self.state.now;
-        match f {
+        match function {
             0 => {
                 let [g, over, click] = self.args();
                 // A group in use stays as it is.
                 if let Some(g) = self.state.groups.get_mut(g as usize).filter(|g| !g.active) {
                     *g = Group {
                         active: true,
-                        se: [over, click],
+                        sounds: [over, click],
                         pushed: -1,
                         onmouse: -1,
                         offmouse: -1,
@@ -53,7 +53,7 @@ impl Engine {
                 let v: Vec<i32> = if i == -1 { self.group_ids(g) } else { vec![i] };
                 self.state
                     .queue
-                    .extend(v.into_iter().map(|i| (BTN_SLOT + g * 128 + i, f == 5)));
+                    .extend(v.into_iter().map(|i| (BTN_SLOT + g * 128 + i, function == 5)));
             }
             6 => {
                 let [g, i, x, y] = self.args();
@@ -81,28 +81,28 @@ impl Engine {
             }
             9 => {
                 let [g, i, range, vertical, snap] = self.args();
-                let m = self.input.mouse;
+                let mouse = self.input.mouse;
                 let slot = BTN_SLOT + g * 128 + i;
                 let Some((w, h)) = self.state.sprites.get(&slot).and_then(|s| self.cell_size(s)) else {
                     return;
                 };
-                let s = self.state.sprites.get_mut(&slot).unwrap();
+                let sprite = self.state.sprites.get_mut(&slot).unwrap();
                 // Outside of the window it stays where it is.
-                if (if vertical == 0 { m.0 } else { m.1 }) == -1 {
-                    let v = if vertical == 0 { s.ox } else { s.oy };
+                if (if vertical == 0 { mouse.0 } else { mouse.1 }) == -1 {
+                    let v = if vertical == 0 { sprite.ox } else { sprite.oy };
                     return self.ret(v);
                 }
                 let v = if vertical == 0 {
-                    m.0 - w / 2 - s.x
+                    mouse.0 - w / 2 - sprite.x
                 } else {
-                    m.1 - h / 2 - s.y
+                    mouse.1 - h / 2 - sprite.y
                 }
                 .clamp(0, range.max(0));
                 let r = range.max(100);
                 if vertical == 0 {
-                    s.ox = v
+                    sprite.ox = v
                 } else {
-                    s.oy = v + if snap != 0 && v != r { v % (r / 100) } else { 0 }
+                    sprite.oy = v + if snap != 0 && v != r { v % (r / 100) } else { 0 }
                 }
                 self.ret(v)
             }
@@ -133,13 +133,13 @@ impl Engine {
             }
             0xd => {
                 let [g, i, v] = self.args();
-                if let Some(b) = self
+                if let Some(button) = self
                     .state
                     .groups
                     .get_mut(g as usize)
                     .and_then(|g| g.buttons.get_mut(&i))
                 {
-                    (b.toggle, b.look) = (v, 0)
+                    (button.toggle, button.look) = (v, 0)
                 }
                 if let Some(s) = self.button(g, i) {
                     s.cell.1 = v * 3
@@ -171,7 +171,7 @@ impl Engine {
             }
             0x11 | 0x17 | 0x19 => {
                 let [g] = self.args();
-                let v = self.state.groups.get(g as usize).map_or(-1, |g| match f {
+                let v = self.state.groups.get(g as usize).map_or(-1, |g| match function {
                     0x11 => g.pushed,
                     0x17 => g.onmouse,
                     _ => g.offmouse,
@@ -208,13 +208,13 @@ impl Engine {
             }
             0x16 => {
                 let [g, i] = self.args();
-                if let Some(g) = self
+                if let Some(group) = self
                     .state
                     .groups
                     .get_mut(g as usize)
                     .filter(|g| g.down.is_none() && g.buttons.contains_key(&i))
                 {
-                    g.down = Some((i, None))
+                    group.down = Some((i, None))
                 }
             }
             0x1a => {
@@ -228,7 +228,7 @@ impl Engine {
                     s.anim_off = Offset::default()
                 }
             }
-            _ => self.unknown_command(8, f),
+            _ => self.unknown_command(8, function),
         }
     }
 }

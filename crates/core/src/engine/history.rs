@@ -6,11 +6,11 @@ impl Engine {
     /// Entry `i` counted from the newest one: name, text and their heights.
     pub(super) fn history_layout(&self, i: usize) -> Option<(Flow, Flow, i32, i32)> {
         let h = self.history.get(self.history.len().checked_sub(i + 1)?)?;
-        let f = self.assets.font(self.state.font_type)?;
+        let font = self.assets.font(self.state.font_type)?;
         let t = &self.state.text;
         let size = t.size.max(8) as f32;
-        let name = layout(&f, &h.name, size, 0, 0, 0);
-        let text = layout(&f, &h.text, size, t.w, t.h, t.spacing);
+        let name = layout(&font, &h.name, size, 0, 0, 0);
+        let text = layout(&font, &h.text, size, t.w, t.h, t.spacing);
         let (nh, th) = (
             if h.name.is_empty() { 0 } else { name.bottom + 2 },
             text.bottom + 2,
@@ -88,8 +88,8 @@ impl Engine {
                     && self.history_at(row.0).is_some_and(|h| !h.voice.is_empty())
             })
             .map(|r| r.0);
-        if let Some(v) = &mut self.hist_view {
-            (v.hover, v.shown) = (hit, rows.len())
+        if let Some(view) = &mut self.hist_view {
+            (view.hover, view.shown) = (hit, rows.len())
         }
         if self.input.click
             && let Some(i) = hit

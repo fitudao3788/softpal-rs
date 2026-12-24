@@ -2,9 +2,9 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn movie_command(&mut self, f: u8) {
+    pub(super) fn movie_command(&mut self, function: u8) {
         let now = self.state.now;
-        match f {
+        match function {
             0 => {
                 let [file, _] = self.args();
                 let n = self.name(file);
@@ -46,7 +46,7 @@ impl Engine {
             4 | 5 => {
                 let [i] = self.args();
                 if let Some(s) = self.state.sprites.get_mut(&i) {
-                    s.locked = f == 4
+                    s.locked = function == 4
                 }
             }
             6 => {
@@ -63,7 +63,7 @@ impl Engine {
                     self.events.push(Event::MoviePause(true))
                 }
             }
-            _ => self.unknown_command(0xb, f),
+            _ => self.unknown_command(0xb, function),
         }
     }
 }

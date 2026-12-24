@@ -35,7 +35,7 @@ impl MovieInput {
 }
 
 pub struct Movie {
-    rx: Receiver<Vec<u8>>,
+    pictures: Receiver<Vec<u8>>,
     pub frame: Vec<u8>,
     pub size: (u32, u32),
     /// Pictures per 1000 seconds.
@@ -49,31 +49,31 @@ pub struct Movie {
 impl Movie {
     /// `fill` stretches the pictures to the whole screen; otherwise they keep their own size.
     pub fn open(input: &MovieInput, now: u64, looped: bool, fill: bool) -> std::io::Result<Self> {
-        let mut v = Video::new(input.open()?);
-        let first = v.next_picture().ok_or(std::io::ErrorKind::InvalidData)?;
+        let mut video = Video::new(input.open()?);
+        let first = video.next_picture().ok_or(std::io::ErrorKind::InvalidData)?;
         let (w, h) = if fill {
             (width() as usize, height() as usize)
         } else {
             (first.width, first.height)
         };
         let frame = first.to_bgrx(w, h);
-        let rate = v.rate as u64;
+        let rate = video.rate as u64;
         let (tx, rx) = sync_channel(4);
         let _ = tx.send(frame);
         std::thread::spawn(move || {
             loop {
-                while let Some(p) = v.next_picture() {
+                while let Some(p) = video.next_picture() {
                     if tx.send(p.to_bgrx(w, h)).is_err() {
                         return;
                     }
                 }
-                if !looped || !v.rewind() {
+                if !looped || !video.rewind() {
                     return;
                 }
             }
         });
         Ok(Self {
-            rx,
+            pictures: rx,
             frame: vec![],
             size: (w as u32, h as u32),
             rate,
@@ -99,7 +99,7 @@ impl Movie {
         let want = now.saturating_sub(self.start) * self.rate / 1_000_000;
         let mut changed = false;
         while !self.ended && self.shown.is_none_or(|s| s < want) {
-            match self.rx.recv() {
+            match self.pictures.recv() {
                 Ok(f) => {
                     self.frame = f;
                     self.shown = Some(self.shown.map_or(0, |s| s + 1));

@@ -16,14 +16,14 @@ pub struct Offset {
     pub rough: bool,
 }
 impl Offset {
-    pub fn add(&mut self, o: &Offset, k: f32) {
-        self.x += o.x * k;
-        self.y += o.y * k;
-        self.scale += o.scale * k;
-        self.alpha += o.alpha * k;
-        self.rot += o.rot * k;
-        self.rough |= o.rough;
-        for (a, b) in self.color.iter_mut().zip(o.color) {
+    pub fn add(&mut self, offset: &Offset, k: f32) {
+        self.x += offset.x * k;
+        self.y += offset.y * k;
+        self.scale += offset.scale * k;
+        self.alpha += offset.alpha * k;
+        self.rot += offset.rot * k;
+        self.rough |= offset.rough;
+        for (a, b) in self.color.iter_mut().zip(offset.color) {
             *a += b * k
         }
     }
@@ -144,36 +144,36 @@ impl Anim {
         }
         self.ended = self.tracks.iter().all(Option::is_none);
         self.settle(now);
-        let mut o = self.done.clone();
+        let mut offset = self.done.clone();
         for t in &self.tweens {
             let k = ease(t.ease, (now.saturating_sub(t.start)) as f32 / t.dur.max(1) as f32);
             match &t.path {
-                Path::Line(d) => o.add(d, k),
+                Path::Line(d) => offset.add(d, k),
                 Path::Orbit(c, _) => {
                     let (x, y) = c.point(k);
-                    o.x += x;
-                    o.y += y
+                    offset.x += x;
+                    offset.y += y
                 }
             }
         }
-        o
+        offset
     }
-    fn track(&mut self, mut tr: Track, now: u64, at: (i32, i32)) -> Option<Track> {
+    fn track(&mut self, mut running: Track, now: u64, at: (i32, i32)) -> Option<Track> {
         let mut budget = 256;
-        while now >= tr.wait_until {
+        while now >= running.wait_until {
             budget -= 1;
             if budget == 0 {
                 return None;
             }
-            let op = *self.code.get(tr.pc)?;
-            tr.pc += 1;
-            let start = tr.wait_until;
+            let op = *self.code.get(running.pc)?;
+            running.pc += 1;
+            let start = running.wait_until;
             let mut arg = || {
                 let v = self
                     .code
-                    .get(tr.pc..tr.pc + 4)
+                    .get(running.pc..running.pc + 4)
                     .map_or(0, |b| i32::from_le_bytes(b.try_into().unwrap()));
-                tr.pc += 4;
+                running.pc += 4;
                 v
             };
             let line = |x: i32, y: i32| Offset {
@@ -181,7 +181,7 @@ impl Anim {
                 y: y as f32,
                 ..Default::default()
             };
-            let (d, ease) = match op {
+            let (offset, ease) = match op {
                 0x13 | 0xfc | 0xfd => continue,
                 0xfe | 0x01 => {
                     let v = arg();
@@ -189,7 +189,7 @@ impl Anim {
                     if v < 0 {
                         return None;
                     }
-                    tr.wait_until += v as u64;
+                    running.wait_until += v as u64;
                     continue;
                 }
                 0x00 | 0x0e | 0x0f | 0x12 => {
@@ -239,13 +239,13 @@ impl Anim {
                 0x08 => {
                     let (a, b) = (arg(), arg());
                     self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    tr.wait_until +=
+                    running.wait_until +=
                         (a.max(0) as u64) + (self.rng >> 8) as u64 % (b.saturating_sub(a)).max(1) as u64;
                     continue;
                 }
                 0x0a => {
                     let l = arg();
-                    tr.pc = self.label(l);
+                    running.pc = self.label(l);
                     self.settle(now);
                     continue;
                 }
@@ -285,17 +285,17 @@ impl Anim {
                         dur,
                         ease: 0,
                     });
-                    tr.wait_until += dur as u64;
+                    running.wait_until += dur as u64;
                     continue;
                 }
                 0x15 | 0x16 => {
-                    let o = Orbit {
+                    let orbit = Orbit {
                         at: std::array::from_fn(|_| arg()),
                         delta: std::array::from_fn(|_| arg()),
                     };
                     let dur = arg().max(1) as u32;
                     self.tweens.push(Tween {
-                        path: Path::Orbit(o, op == 0x15),
+                        path: Path::Orbit(orbit, op == 0x15),
                         start,
                         dur,
                         ease: 0,
@@ -306,13 +306,13 @@ impl Anim {
             };
             let dur = arg().max(0) as u32;
             self.tweens.push(Tween {
-                path: Path::Line(d),
+                path: Path::Line(offset),
                 start,
                 dur,
                 ease,
             });
         }
-        Some(tr)
+        Some(running)
     }
     fn settle(&mut self, now: u64) {
         let Self { tweens, done, .. } = self;

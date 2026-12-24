@@ -20,14 +20,18 @@ pub(super) fn options() -> Result<Options, String> {
         (None, None, false, None, false, None, None);
     let mut behind = false;
     let (mut todo, mut rate, mut sync) = (vec![], None, None);
-    let mut a = std::env::args_os().skip(1);
-    while let Some(v) = a.next() {
-        match v.to_str() {
-            Some("--save") => save = Some(PathBuf::from(a.next().ok_or("--save にはフォルダーが必要です")?)),
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("--save") => {
+                save = Some(PathBuf::from(
+                    args.next().ok_or("--save にはフォルダーが必要です")?,
+                ))
+            }
             Some("--fullscreen") => fullscreen = true,
             Some("--debug") => debug = true,
             Some("--size") => {
-                let s = a
+                let s = args
                     .next()
                     .and_then(|v| {
                         let (w, h) = v.to_str()?.split_once('x')?;
@@ -38,7 +42,7 @@ pub(super) fn options() -> Result<Options, String> {
             }
             Some("--gpu") => {
                 gpu = Some(Choice::parse(
-                    a.next()
+                    args.next()
                         .ok_or("--gpu には auto、cpu、または GPU の名前が必要です")?
                         .to_str()
                         .unwrap_or("auto"),
@@ -46,32 +50,32 @@ pub(super) fn options() -> Result<Options, String> {
             }
             Some("--scale") => {
                 scaler = Some(
-                    a.next()
+                    args.next()
                         .and_then(|v| parse_scaler(v.to_str()?))
                         .ok_or("--scale には bilinear か fsr が必要です")?,
                 )
             }
             Some("--fps") => {
                 rate = Some(
-                    a.next()
+                    args.next()
                         .and_then(|v| Rate::parse(v.to_str()?))
                         .ok_or("--fps には auto か 60 以上の数が必要です")?,
                 )
             }
             Some("--vsync") => {
                 sync = Some(
-                    a.next()
+                    args.next()
                         .and_then(|v| parse_switch(v.to_str()?))
                         .ok_or("--vsync には on か off が必要です")?,
                 )
             }
             Some("--list-gpus") => {
-                let v = softpal_gpu::list();
+                let lines = softpal_gpu::list();
                 message(
-                    &if v.is_empty() {
+                    &if lines.is_empty() {
                         "使えるGPUがありません(CPUで描画します)".into()
                     } else {
-                        format!("使えるGPU (先頭が自動選択):\n{}", v.join("\n"))
+                        format!("使えるGPU (先頭が自動選択):\n{}", lines.join("\n"))
                     },
                     false,
                 );
@@ -79,7 +83,7 @@ pub(super) fn options() -> Result<Options, String> {
             }
             // For tests: MS:scaler, MS:painter, MS:screen, MS:fail or MS:X,Y (a click).
             Some("--do") => todo.push(
-                a.next()
+                args.next()
                     .and_then(|v| {
                         let (t, d) = v.to_str()?.split_once(':')?;
                         Some((t.parse().ok()?, d.to_string()))
@@ -90,12 +94,12 @@ pub(super) fn options() -> Result<Options, String> {
             Some("--behind") => behind = true,
             Some("--exit-after") => {
                 exit_after = Some(
-                    a.next()
+                    args.next()
                         .and_then(|v| v.to_str()?.parse().ok())
                         .ok_or("--exit-after にはミリ秒が必要です")?,
                 )
             }
-            _ => game = Some(PathBuf::from(v)),
+            _ => game = Some(PathBuf::from(arg)),
         }
     }
     let is_game = |p: &Path| {

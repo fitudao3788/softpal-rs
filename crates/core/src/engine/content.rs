@@ -46,13 +46,13 @@ impl Engine {
         }
     }
 
-    pub(super) fn set_string(&mut self, id: i32, mut v: Vec<u8>) {
-        v.truncate(254);
+    pub(super) fn set_string(&mut self, id: i32, mut bytes: Vec<u8>) {
+        bytes.truncate(254);
         if id > 0
             && id & STR != 0
             && let Some(s) = self.state.strings.get_mut((id & 0xffff) as usize)
         {
-            *s = v
+            *s = bytes
         }
     }
 
@@ -68,7 +68,7 @@ impl Engine {
         let b = n.as_bytes();
         self.tables.files[16..]
             .chunks_exact(32)
-            .position(|e| cstr(e).eq_ignore_ascii_case(b))
+            .position(|e| until_nul(e).eq_ignore_ascii_case(b))
     }
 
     pub(super) fn mark(&mut self, id: i32) {
@@ -86,27 +86,27 @@ impl Engine {
         }
     }
 
-    pub(super) fn set_access(&mut self, id: i32, f: impl Fn(u8) -> u8) {
+    pub(super) fn set_access(&mut self, id: i32, change: impl Fn(u8) -> u8) {
         if id == NONE || id < 0 {
             return;
         }
         if let Some(i) = self.file_id(id) {
             if let Some(b) = self.system.access.get_mut(i / 4) {
                 let s = i % 4 * 2;
-                *b = *b & !(3 << s) | (f(*b >> s & 3) & 3) << s
+                *b = *b & !(3 << s) | (change(*b >> s & 3) & 3) << s
             }
             return;
         }
-        let n = self.name(id);
-        if n.is_empty() || n.len() > 31 {
+        let name = self.name(id);
+        if name.is_empty() || name.len() > 31 {
             return;
         }
-        match self.extra_access.iter_mut().find(|e| e.0 == n) {
-            Some(e) => e.1 = f(e.1) & 3,
+        match self.extra_access.iter_mut().find(|e| e.0 == name) {
+            Some(e) => e.1 = change(e.1) & 3,
             None => {
-                let v = f(0) & 3;
+                let v = change(0) & 3;
                 if v != 0 {
-                    self.extra_access.push((n, v))
+                    self.extra_access.push((name, v))
                 }
             }
         }
@@ -148,26 +148,26 @@ impl Engine {
     }
 
     /// Expands `&[f0]`-style variables, full-width number escapes and the player's name (`/n`).
-    pub(super) fn expand(&self, t: &[u8]) -> Vec<u8> {
+    pub(super) fn expand(&self, text: &[u8]) -> Vec<u8> {
         let (mut o, mut i) = (Vec::new(), 0);
-        while i < t.len() {
-            let c = t[i];
-            if matches!(c, 0x81..=0x9f | 0xe0..=0xfc) && i + 1 < t.len() {
-                o.extend(&t[i..i + 2]);
+        while i < text.len() {
+            let byte = text[i];
+            if matches!(byte, 0x81..=0x9f | 0xe0..=0xfc) && i + 1 < text.len() {
+                o.extend(&text[i..i + 2]);
                 i += 2;
                 continue;
             }
-            if t[i..].starts_with(b"/n") {
+            if text[i..].starts_with(b"/n") {
                 o.extend(&self.ext.player);
                 i += 2;
                 continue;
             }
-            if c == b'&'
-                && t.get(i + 1) == Some(&b'[')
-                && let Some(e) = t[i..].iter().position(|&c| c == b']')
+            if byte == b'&'
+                && text.get(i + 1) == Some(&b'[')
+                && let Some(end) = text[i..].iter().position(|&c| c == b']')
             {
-                let n = number(&t[(i + 3).min(i + e)..i + e]);
-                let v = match t[i + 2] {
+                let n = number(&text[(i + 3).min(i + end)..i + end]);
+                let v = match text[i + 2] {
                     b'f' => self.state.vm.work(n),
                     b'm' => self.state.vm.global(n),
                     _ => self.state.vm.array_get(n),
@@ -184,10 +184,10 @@ impl Engine {
                     })
                     .collect();
                 o.extend(encoding_rs::SHIFT_JIS.encode(&s).0.iter());
-                i += e + 1;
+                i += end + 1;
                 continue;
             }
-            o.push(c);
+            o.push(byte);
             i += 1;
         }
         o
@@ -203,10 +203,10 @@ impl Engine {
             .is_some()
     }
 
-    pub(super) fn ini_get(&self, a: i32, b: i32, file: i32) -> Option<String> {
+    pub(super) fn ini_get(&self, section: i32, key: i32, file: i32) -> Option<String> {
         let (a, b) = (
-            sjis(&self.text(a)).to_ascii_lowercase(),
-            sjis(&self.text(b)).to_ascii_lowercase(),
+            sjis(&self.text(section)).to_ascii_lowercase(),
+            sjis(&self.text(key)).to_ascii_lowercase(),
         );
         if let Some(v) = self
             .written_ini(file)

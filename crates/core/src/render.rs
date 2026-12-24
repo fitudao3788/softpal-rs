@@ -116,7 +116,7 @@ pub struct Mask {
     y: i32,
     pub w: usize,
     pub h: usize,
-    pub a: Vec<u8>,
+    pub alpha: Vec<u8>,
 }
 
 /// Something shared that counts as equal only if it is the same thing.
@@ -207,19 +207,19 @@ pub struct Frame {
 
 impl Frame {
     /// Adds pictures, back to front.
-    pub fn draw(&mut self, a: &Assets, cache: &mut Cache, draws: &[Draw]) {
+    pub fn draw(&mut self, assets: &Assets, cache: &mut Cache, draws: &[Draw]) {
         self.layers.extend(
             draws
                 .iter()
                 .filter(|d| d.color >> 24 != 0 && d.scale > 0.0)
-                .filter_map(|d| {
-                    let surf = cache.get(a, &d.src)?;
+                .filter_map(|layer| {
+                    let surf = cache.get(assets, &layer.src)?;
                     let (iw, ih) = (surf.img.width as i32, surf.img.height as i32);
-                    let r = d.rect.unwrap_or_else(|| {
+                    let r = layer.rect.unwrap_or_else(|| {
                         let (cw, ch) = surf.cell();
                         let (cols, rows) = ((iw / cw).max(1), (ih / ch).max(1));
-                        let col = (d.cell.0 + d.cell.1 / rows).clamp(0, cols - 1);
-                        let (cx, cy) = (col * cw, d.cell.1.rem_euclid(rows) * ch);
+                        let col = (layer.cell.0 + layer.cell.1 / rows).clamp(0, cols - 1);
+                        let (cx, cy) = (col * cw, layer.cell.1.rem_euclid(rows) * ch);
                         [cx, cy, cx + cw, cy + ch]
                     });
                     let rect = [
@@ -228,11 +228,18 @@ impl Frame {
                         r[2].clamp(0, iw),
                         r[3].clamp(0, ih),
                     ];
-                    let (x, y, scale, rot, color, blend, wave) =
-                        (d.x, d.y, d.scale, d.rot, d.color, d.blend, d.wave);
+                    let (x, y, scale, rot, color, blend, wave) = (
+                        layer.x,
+                        layer.y,
+                        layer.scale,
+                        layer.rot,
+                        layer.color,
+                        layer.blend,
+                        layer.wave,
+                    );
                     (rect[2] > rect[0] && rect[3] > rect[1]).then(|| {
                         Layer::Quad(Quad {
-                            id: d.id,
+                            id: layer.id,
                             fine: false,
                             surf: Shared(surf),
                             rect,
@@ -253,7 +260,7 @@ impl Frame {
     pub fn text(
         &mut self,
         cache: &mut Cache,
-        f: &Font,
+        font: &Font,
         ruby: Option<&Font>,
         text: &[Placed],
         (x, y): (i32, i32),
@@ -266,21 +273,21 @@ impl Frame {
         }
         let mut glyphs = Vec::with_capacity(text.len() * 2);
         for (pass, color) in ink.passes() {
-            for p in text {
-                let f = if p.ruby { ruby.unwrap_or(f) } else { f };
-                let m = cache.mask(f, p.code, p.size, pass);
-                if m.a.is_empty() {
+            for placed in text {
+                let f = if placed.ruby { ruby.unwrap_or(font) } else { font };
+                let mask = cache.mask(f, placed.code, placed.size, pass);
+                if mask.alpha.is_empty() {
                     continue;
                 }
                 let color = if pass == Pass::Fill {
-                    p.color.unwrap_or(color)
+                    placed.color.unwrap_or(color)
                 } else {
-                    p.edge.unwrap_or(color)
+                    placed.edge.unwrap_or(color)
                 };
                 glyphs.push(Glyph {
-                    x: x + p.x.round() as i32 + m.x,
-                    y: y + p.y.round() as i32 + m.y,
-                    mask: Shared(m),
+                    x: x + placed.x.round() as i32 + mask.x,
+                    y: y + placed.y.round() as i32 + mask.y,
+                    mask: Shared(mask),
                     color,
                 });
             }
@@ -297,13 +304,13 @@ impl Frame {
     pub fn paint(&self, out: &mut [u32]) {
         out.fill(0);
         let mut rest = &self.layers[..];
-        while let Some(s) = rest.first() {
+        while let Some(layer) = rest.first() {
             let quads: Vec<&Quad> = rest
                 .iter()
                 .map_while(|s| if let Layer::Quad(q) = s { Some(q) } else { None })
                 .collect();
             rest = &rest[quads.len().max(1)..];
-            match s {
+            match layer {
                 Layer::Quad(_) => {
                     let band = 48;
                     out.par_chunks_mut(width() as usize * band)
@@ -347,18 +354,18 @@ impl Frame {
     }
 }
 
-fn draw_glyph(g: &Glyph, alpha: u32, reveal: Option<Reveal>, out: &mut [u32]) {
-    for (j, row) in g.mask.a.chunks_exact(g.mask.w.max(1)).enumerate() {
-        let dy = g.y + j as i32;
+fn draw_glyph(glyph: &Glyph, alpha: u32, reveal: Option<Reveal>, out: &mut [u32]) {
+    for (j, row) in glyph.mask.alpha.chunks_exact(glyph.mask.w.max(1)).enumerate() {
+        let dy = glyph.y + j as i32;
         if dy < 0 || dy >= height() as i32 {
             continue;
         }
         for (i, &a) in row.iter().enumerate() {
-            let dx = g.x + i as i32;
+            let dx = glyph.x + i as i32;
             if a == 0 || dx < 0 || dx >= width() as i32 {
                 continue;
             }
-            let (a, c) = (reveal.map_or(a, |r| r.alpha(dx, dy, a)), g.color);
+            let (a, c) = (reveal.map_or(a, |r| r.alpha(dx, dy, a)), glyph.color);
             if a > 0 {
                 blend(
                     &mut out[dy as usize * width() as usize + dx as usize],
@@ -399,28 +406,28 @@ fn fill(out: &mut [u32], c: u32, t: u32) {
     crossfade(&from, out, 256 - t.min(256));
 }
 
-fn draw_band(p: &Quad, top: i32, buf: &mut [u32]) {
+fn draw_band(quad: &Quad, top: i32, buf: &mut [u32]) {
     let rows = (buf.len() / width() as usize) as i32;
-    let c = p.color;
-    let tint = [c & 255, c >> 8 & 255, c >> 16 & 255, c >> 24];
-    let px = p.surf.img.bgra.as_chunks::<4>().0;
-    let iw = p.surf.img.width as usize;
-    let (rw, rh) = (p.rect[2] - p.rect[0], p.rect[3] - p.rect[1]);
-    let plain = c == !0 && p.blend <= 1;
-    if p.straight() {
-        let (x, y) = (p.x.round() as i32, p.y.round() as i32);
+    let color = quad.color;
+    let tint = [color & 255, color >> 8 & 255, color >> 16 & 255, color >> 24];
+    let pixels = quad.surf.img.bgra.as_chunks::<4>().0;
+    let image_width = quad.surf.img.width as usize;
+    let (rw, rh) = (quad.rect[2] - quad.rect[0], quad.rect[3] - quad.rect[1]);
+    let plain = color == !0 && quad.blend <= 1;
+    if quad.straight() {
+        let (x, y) = (quad.x.round() as i32, quad.y.round() as i32);
         for row in (y.max(top) - y).max(0)..(top + rows - y).min(rh) {
-            let sy = (p.rect[1] + row) as usize;
-            let (s0, s1) = p.surf.spans[sy];
-            let l = p.rect[0].max(s0 as i32).max(p.rect[0] - x);
-            let r = p.rect[2].min(s1 as i32).min(p.rect[0] + width() as i32 - x);
+            let sy = (quad.rect[1] + row) as usize;
+            let (s0, s1) = quad.surf.spans[sy];
+            let l = quad.rect[0].max(s0 as i32).max(quad.rect[0] - x);
+            let r = quad.rect[2].min(s1 as i32).min(quad.rect[0] + width() as i32 - x);
             if l >= r {
                 continue;
             }
-            let src = &px[sy * iw + l as usize..sy * iw + r as usize];
-            let o = (y + row - top) as usize * width() as usize + (x + l - p.rect[0]) as usize;
+            let src = &pixels[sy * image_width + l as usize..sy * image_width + r as usize];
+            let o = (y + row - top) as usize * width() as usize + (x + l - quad.rect[0]) as usize;
             let dst = &mut buf[o..o + src.len()];
-            if plain && p.surf.opaque {
+            if plain && quad.surf.opaque {
                 for (d, s) in dst.iter_mut().zip(src) {
                     *d = u32::from_le_bytes(*s) & 0xff_ffff
                 }
@@ -434,23 +441,23 @@ fn draw_band(p: &Quad, top: i32, buf: &mut [u32]) {
                 }
             } else {
                 for (d, s) in dst.iter_mut().zip(src) {
-                    blend(d, *s, tint, p.blend)
+                    blend(d, *s, tint, quad.blend)
                 }
             }
         }
         return;
     }
     // Scaled / rotated around the cell centre with bilinear sampling.
-    let (sin, cos) = p.rot.sin_cos();
+    let (sin, cos) = quad.rot.sin_cos();
     let (hw, hh) = (rw as f32 / 2.0, rh as f32 / 2.0);
-    let (cx, cy) = (p.x + hw, p.y + hh);
+    let (cx, cy) = (quad.x + hw, quad.y + hh);
     let ext = (
         (hw * cos).abs() + (hh * sin).abs(),
         (hw * sin).abs() + (hh * cos).abs(),
     );
-    let (ex, ey) = (ext.0 * p.scale, ext.1 * p.scale);
-    let inv = 1.0 / p.scale;
-    let wave = p.wave.map(|[t, x, y]| {
+    let (ex, ey) = (ext.0 * quad.scale, ext.1 * quad.scale);
+    let inv = 1.0 / quad.scale;
+    let wave = quad.wave.map(|[t, x, y]| {
         (
             crate::scene::ripple(rh as usize, t, x),
             crate::scene::ripple(rw as usize, t, y),
@@ -460,7 +467,7 @@ fn draw_band(p: &Quad, top: i32, buf: &mut [u32]) {
         if x < 0 || y < 0 || x >= rw || y >= rh {
             return [0.0; 4];
         }
-        let s = px[(p.rect[1] + y) as usize * iw + (p.rect[0] + x) as usize];
+        let s = pixels[(quad.rect[1] + y) as usize * image_width + (quad.rect[0] + x) as usize];
         let a = s[3] as f32;
         [s[0] as f32 * a, s[1] as f32 * a, s[2] as f32 * a, a]
     };
@@ -494,7 +501,7 @@ fn draw_band(p: &Quad, top: i32, buf: &mut [u32]) {
                 &mut dst[x as usize],
                 [c(0), c(1), c(2), (a + 0.5) as u8],
                 tint,
-                p.blend,
+                quad.blend,
             );
         }
     }

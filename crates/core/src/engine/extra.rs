@@ -80,11 +80,11 @@ pub(super) struct Entry {
 }
 
 /// Names consist of full-width characters and are not blank.
-pub(super) fn valid_name(s: &[u8]) -> bool {
-    !s.is_empty()
-        && s.len() <= 32
-        && crate::font::codes(s).all(|c| c > 0xff)
-        && crate::font::codes(s).any(|c| c != 0x8140)
+pub(super) fn valid_name(text: &[u8]) -> bool {
+    !text.is_empty()
+        && text.len() <= 32
+        && crate::font::codes(text).all(|c| c > 0xff)
+        && crate::font::codes(text).any(|c| c != 0x8140)
 }
 
 pub(super) fn encode(s: &str) -> Vec<u8> {
@@ -324,7 +324,7 @@ impl Engine {
 
     pub(super) fn restore_player(&mut self, d: &[u8; 40]) {
         let n = u32_at(d, 32).unwrap_or(0).min(32) as usize;
-        (self.ext.player, self.ext.renamed) = (cstr(&d[..n]).to_vec(), d[36] != 0);
+        (self.ext.player, self.ext.renamed) = (until_nul(&d[..n]).to_vec(), d[36] != 0);
         self.close_entry();
     }
 
@@ -392,7 +392,7 @@ impl Engine {
             }
             t.named = true;
             t.above = t.page.len();
-            (t.nx, t.ny) = (x, at);
+            (t.name_x, t.name_y) = (x, at);
             t.page.extend(name);
             t.page.extend(b"<br>");
             at += t.size + 2;

@@ -36,12 +36,12 @@ pub fn paint(
         .map(|m| m.1)
         .reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
     let (ow, oh) = ((all[2] - all[0]) as usize, (all[3] - all[1]) as usize);
-    let mut px = vec![Color32::TRANSPARENT; ow * oh];
+    let mut pixels = vec![Color32::TRANSPARENT; ow * oh];
     for (m, area, tex) in meshes {
         let Some(tex) = tex else { continue };
         for t in m.indices.as_chunks::<3>().0 {
             triangle(t.map(|i| m.vertices[i as usize]), tex, scale, area, |x, y, c| {
-                let d = &mut px[(y - all[1]) as usize * ow + (x - all[0]) as usize];
+                let d = &mut pixels[(y - all[1]) as usize * ow + (x - all[0]) as usize];
                 *d = d.blend(c);
             });
         }
@@ -49,7 +49,7 @@ pub fn paint(
     Some(Overlay {
         at: (all[0] as u32, all[1] as u32),
         size: (ow as u32, oh as u32),
-        px: px.iter().flat_map(|c| c.to_array()).collect(),
+        px: pixels.iter().flat_map(|c| c.to_array()).collect(),
     })
 }
 
@@ -69,17 +69,21 @@ fn triangle(
     };
     let cross =
         |a: (i64, i64), b: (i64, i64), p: (i64, i64)| (b.0 - a.0) * (p.1 - a.1) - (b.1 - a.1) * (p.0 - a.0);
-    let mut p = v.map(|v| fix(v.pos));
-    let mut size = cross(p[0], p[1], p[2]);
+    let mut corners = v.map(|v| fix(v.pos));
+    let mut size = cross(corners[0], corners[1], corners[2]);
     if size == 0 {
         return;
     }
     if size < 0 {
         v.swap(1, 2);
-        p.swap(1, 2);
+        corners.swap(1, 2);
         size = -size
     }
-    let edges = [(p[1], p[2]), (p[2], p[0]), (p[0], p[1])];
+    let edges = [
+        (corners[1], corners[2]),
+        (corners[2], corners[0]),
+        (corners[0], corners[1]),
+    ];
     // Pixels right on an edge belong to the triangle below or to the right of it.
     let own = edges.map(|(a, b)| {
         if b.1 < a.1 || a.1 == b.1 && b.0 > a.0 {
@@ -89,7 +93,10 @@ fn triangle(
         }
     });
     let range = |f: fn(&(i64, i64)) -> i64, lo: i32, hi: i32| {
-        let (a, b) = (p.iter().map(f).min().unwrap(), p.iter().map(f).max().unwrap());
+        let (a, b) = (
+            corners.iter().map(f).min().unwrap(),
+            corners.iter().map(f).max().unwrap(),
+        );
         ((a >> 8) as i32).max(lo)..((b >> 8) as i32 + 1).min(hi)
     };
     let flat =

@@ -72,14 +72,14 @@ impl Maker {
             cache: None,
         })
     }
-    pub(super) fn scene(&self, p: Pipe) -> RenderPipeline {
+    pub(super) fn scene(&self, pipe: Pipe) -> RenderPipeline {
         use BlendFactor::*;
         let c = |src_factor, dst_factor, operation| BlendComponent {
             src_factor,
             dst_factor,
             operation,
         };
-        let (name, mode) = match p {
+        let (name, mode) = match pipe {
             Pipe::Straight(m) => ("straight", m),
             Pipe::Turned(m) => ("turned", m),
             Pipe::Glyph => ("glyph", 0),

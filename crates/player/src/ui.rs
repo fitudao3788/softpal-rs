@@ -124,12 +124,12 @@ impl Ui {
     pub fn panel(&self) -> Option<&Panel> {
         self.panel.as_ref()
     }
-    pub fn open(&mut self, p: Panel) {
+    pub fn open(&mut self, panel: Panel) {
         // What went wrong matters more than anything else.
         if matches!(self.panel, Some(Panel::Message(_, true))) {
             return;
         }
-        (self.panel, self.fresh, self.centre) = (Some(p), true, 3);
+        (self.panel, self.fresh, self.centre) = (Some(panel), true, 3);
         if let Some(s) = &mut self.state {
             s.egui_input_mut().events.clear()
         }
@@ -149,8 +149,8 @@ impl Ui {
             WindowEvent::CursorLeft { .. } => self.pointer = None,
             _ => {}
         }
-        if let Some(s) = &mut self.state {
-            let _ = s.on_window_event(w, e);
+        if let Some(state) = &mut self.state {
+            let _ = state.on_window_event(w, e);
             if !self.active()
                 && let Some(s) = &mut self.state
             {
@@ -326,7 +326,7 @@ fn message(ctx: &Context, text: &str, last: bool, acts: &mut Vec<Act>) {
         acts.push(act())
     }
 }
-fn settings(ctx: &Context, set: &Settings, f: &Facts, centre: bool, acts: &mut Vec<Act>) {
+fn settings(ctx: &Context, set: &Settings, facts: &Facts, centre: bool, acts: &mut Vec<Act>) {
     let hint = |ui: &mut egui::Ui, t: &str| {
         ui.label("");
         ui.label(RichText::new(t).small().color(Color32::from_gray(165)));
@@ -358,7 +358,7 @@ fn settings(ctx: &Context, set: &Settings, f: &Facts, centre: bool, acts: &mut V
                             .show_ui(ui, |ui| {
                                 for c in [Choice::Auto]
                                     .into_iter()
-                                    .chain(f.cards.iter().cloned().map(Choice::Card))
+                                    .chain(facts.cards.iter().cloned().map(Choice::Card))
                                     .chain([Choice::Cpu])
                                 {
                                     let n = name(&c);
@@ -369,10 +369,14 @@ fn settings(ctx: &Context, set: &Settings, f: &Facts, centre: bool, acts: &mut V
                             acts.push(Act::Painter(choice))
                         }
                         ui.end_row();
-                        hint(ui, &format!("現在: {}", f.painter));
+                        hint(ui, &format!("現在: {}", facts.painter));
 
                         ui.label("拡大方式");
-                        let mut scaler = if f.on_card { set.scaler } else { Scaler::Bilinear };
+                        let mut scaler = if facts.on_card {
+                            set.scaler
+                        } else {
+                            Scaler::Bilinear
+                        };
                         let name = |s| {
                             if s == Scaler::Fsr {
                                 "FSR"
@@ -380,7 +384,7 @@ fn settings(ctx: &Context, set: &Settings, f: &Facts, centre: bool, acts: &mut V
                                 "バイリニア"
                             }
                         };
-                        ui.add_enabled_ui(f.on_card, |ui| {
+                        ui.add_enabled_ui(facts.on_card, |ui| {
                             ComboBox::from_id_salt("scaler")
                                 .width(260.0)
                                 .selected_text(name(scaler))
@@ -390,30 +394,30 @@ fn settings(ctx: &Context, set: &Settings, f: &Facts, centre: bool, acts: &mut V
                                     }
                                 })
                         });
-                        if f.on_card && scaler != set.scaler {
+                        if facts.on_card && scaler != set.scaler {
                             acts.push(Act::Scaler(scaler))
                         }
                         ui.end_row();
 
                         ui.spacing_mut().slider_width = 170.0;
                         ui.label("シャープネス");
-                        let mut v = set.sharp * 100.0;
-                        let r = ui.add_enabled(
-                            f.on_card && set.scaler == Scaler::Fsr,
-                            egui::Slider::new(&mut v, 0.0..=100.0)
+                        let mut percent = set.sharp * 100.0;
+                        let slider = ui.add_enabled(
+                            facts.on_card && set.scaler == Scaler::Fsr,
+                            egui::Slider::new(&mut percent, 0.0..=100.0)
                                 .step_by(5.0)
                                 .fixed_decimals(0)
                                 .suffix(" %"),
                         );
-                        if r.drag_stopped() || r.changed() {
-                            acts.push(Act::Sharp(v / 100.0, !r.dragged()))
+                        if slider.drag_stopped() || slider.changed() {
+                            acts.push(Act::Sharp(percent / 100.0, !slider.dragged()))
                         }
                         ui.end_row();
 
                         // From the original's rate to the screen's. The right end goes along with the screen.
                         ui.label("フレームレート");
-                        let usable = f.on_card && Rate::Screen.on(f.screen).is_some();
-                        let most = if usable { f.screen } else { 60 };
+                        let usable = facts.on_card && Rate::Screen.on(facts.screen).is_some();
+                        let most = if usable { facts.screen } else { 60 };
                         let mut v = match set.rate {
                             Rate::Screen => most,
                             Rate::Most(n) => n.min(most),
@@ -432,9 +436,9 @@ fn settings(ctx: &Context, set: &Settings, f: &Facts, centre: bool, acts: &mut V
 
                         // Always on where it cannot be turned off, and unknown to the processor.
                         ui.label("垂直同期");
-                        let mut sync = f.on_card && (set.sync || !f.hurries);
+                        let mut sync = facts.on_card && (set.sync || !facts.hurries);
                         if ui
-                            .add_enabled(f.hurries, egui::Checkbox::without_text(&mut sync))
+                            .add_enabled(facts.hurries, egui::Checkbox::without_text(&mut sync))
                             .changed()
                         {
                             acts.push(Act::Sync(sync))
@@ -442,7 +446,7 @@ fn settings(ctx: &Context, set: &Settings, f: &Facts, centre: bool, acts: &mut V
                         ui.end_row();
 
                         ui.label("全画面");
-                        let mut full = f.full;
+                        let mut full = facts.full;
                         if ui.checkbox(&mut full, "").changed() {
                             acts.push(Act::Screen)
                         }

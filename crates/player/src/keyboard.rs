@@ -1,8 +1,8 @@
 //! The keys as the game knows them.
 use super::*;
 
-pub(super) fn key_bit(k: KeyCode) -> u32 {
-    match k {
+pub(super) fn key_bit(key: KeyCode) -> u32 {
+    match key {
         KeyCode::Escape => keys::ESC,
         KeyCode::Tab => keys::TAB,
         KeyCode::ShiftLeft | KeyCode::ShiftRight => keys::SHIFT,
@@ -31,7 +31,7 @@ pub(super) fn key_bit(k: KeyCode) -> u32 {
                 KeyCode::F11,
                 KeyCode::F12,
             ];
-            F.iter().position(|f| *f == k).map_or(0, |i| keys::F1 << i)
+            F.iter().position(|f| *f == key).map_or(0, |i| keys::F1 << i)
         }
     }
 }

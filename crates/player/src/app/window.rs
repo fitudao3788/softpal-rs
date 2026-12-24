@@ -4,11 +4,11 @@ use super::*;
 impl App {
     /// Makes the window, or makes it anew in the same place.
     pub(super) fn open_window(&mut self, el: &ActiveEventLoop) {
-        let old = self.view.take().map(|v| {
+        let old = self.view.take().map(|view| {
             (
-                v.window.inner_size(),
-                v.window.outer_position().ok(),
-                v.window.fullscreen().is_some(),
+                view.window.inner_size(),
+                view.window.outer_position().ok(),
+                view.window.fullscreen().is_some(),
             )
         });
         let again = old.is_some();
@@ -76,13 +76,13 @@ impl App {
             .find(&n, &["ANI", "CUR"])
             .and_then(|(_, d)| cursor::parse(d));
         let hot = |v: i32, max: u32| v.clamp(0, max as i32 - 1) as u16;
-        match c.map(|c| {
+        match c.map(|cursor| {
             CustomCursor::from_rgba(
-                c.rgba,
-                c.width as u16,
-                c.height as u16,
-                hot(x, c.width),
-                hot(y, c.height),
+                cursor.rgba,
+                cursor.width as u16,
+                cursor.height as u16,
+                hot(x, cursor.width),
+                hot(y, cursor.height),
             )
         }) {
             Some(Ok(s)) => w.set_cursor(el.create_custom_cursor(s)),

@@ -73,8 +73,8 @@ pub fn blit(src: &[u32], dst: &mut [u32], w: u32, h: u32) {
     let (ax, ay) = (axis(pw, sw), axis(ph, sh));
     dst.par_chunks_exact_mut(w as usize)
         .enumerate()
-        .for_each(|(y, d)| {
-            d.fill(0);
+        .for_each(|(y, dest)| {
+            dest.fill(0);
             let Some(&(y0, y1, ty)) = y.checked_sub(oy as usize).and_then(|y| ay.get(y)) else {
                 return;
             };
@@ -83,7 +83,7 @@ pub fn blit(src: &[u32], dst: &mut [u32], w: u32, h: u32) {
             for ((o, a), b) in row.iter_mut().zip(r0).zip(r1) {
                 *o = mix(*a, *b, ty)
             }
-            for (o, &(x0, x1, tx)) in d[ox as usize..].iter_mut().zip(&ax) {
+            for (o, &(x0, x1, tx)) in dest[ox as usize..].iter_mut().zip(&ax) {
                 *o = mix(row[x0 as usize], row[x1 as usize], tx)
             }
         });

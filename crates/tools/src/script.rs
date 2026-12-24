@@ -44,10 +44,10 @@ fn known(c: u8, f: u8) -> Option<(u8, &'static str)> {
 
 /// Lists the commands a script uses and points out those this program does not know.
 pub fn check(dir: &Path) -> R {
-    let a = Assets::open(dir)?;
-    let t = Tables::load(&a)?;
+    let assets = Assets::open(dir)?;
+    let tables = Tables::load(&assets)?;
     let (mut uses, mut odd): (BTreeMap<(u8, u8), (u32, usize)>, _) = (BTreeMap::new(), 0);
-    walk(&t.code, 3, usize::MAX, |i, op, args| match op {
+    walk(&tables.code, 3, usize::MAX, |i, op, args| match op {
         Some(0x17) => {
             let e = uses
                 .entry(((args[0] >> 16) as u8, args[0] as u8))
@@ -59,19 +59,19 @@ pub fn check(dir: &Path) -> R {
     });
     println!(
         "version {}, {} words, {odd} without meaning",
-        sjis(&t.code[0].to_le_bytes()),
-        t.code.len()
+        sjis(&tables.code[0].to_le_bytes()),
+        tables.code.len()
     );
     let mut bad = 0;
     for ((c, f), (n, at)) in &uses {
         // The screen update has no entry in the command table.
-        let k = known(*c, *f).or((*c == 0xff).then_some((0, "flush")));
+        let command = known(*c, *f).or((*c == 0xff).then_some((0, "flush")));
         println!(
             "{} {c:>2x}:{f:<2x} {:28} x{n:<6} first at {at}",
-            if k.is_some() { "  " } else { "!!" },
-            k.map_or("?", |k| k.1)
+            if command.is_some() { "  " } else { "!!" },
+            command.map_or("?", |k| k.1)
         );
-        bad += k.is_none() as u32;
+        bad += command.is_none() as u32;
     }
     println!("{} commands, {bad} unknown", uses.len());
     if bad > 0 {
@@ -84,21 +84,21 @@ pub fn check(dir: &Path) -> R {
 /// Prints the instructions between two word positions.
 pub fn dis(dir: &Path, range: Option<&String>) -> R {
     use std::io::Write;
-    let a = Assets::open(dir)?;
-    let t = Tables::load(&a)?;
+    let assets = Assets::open(dir)?;
+    let tables = Tables::load(&assets)?;
     let (from, to) = match range {
         Some(r) => {
             let (a, b) = r.split_once(':').ok_or("range is from:to")?;
             (a.parse()?, b.parse()?)
         }
-        None => (3, t.code.len()),
+        None => (3, tables.code.len()),
     };
     let mut labels: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (i, p) in t.points.iter().enumerate().skip(4) {
+    for (i, p) in tables.points.iter().enumerate().skip(4) {
         labels
             .entry(*p as usize / 4 + 3)
             .or_default()
-            .push(t.points.len() - i)
+            .push(tables.points.len() - i)
     }
     let operand = |v: u32| match (v >> 28, v & 0xffff, v >> 16 & 0xfff) {
         (1, r, _) => format!("user[r{r}]"),
@@ -112,17 +112,17 @@ pub fn dis(dir: &Path, range: Option<&String>) -> R {
         _ if v == 0x0fff_ffff => "none".into(),
         _ => format!("{}", v as i32),
     };
-    let mut o = std::io::BufWriter::new(std::io::stdout().lock());
-    let mut r = Ok(());
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut written = Ok(());
     // Constants pushed since the last command, to show texts and files next to it.
     let mut pushed: Vec<u32> = vec![];
-    walk(&t.code, from, to, |i, op, args| {
+    walk(&tables.code, from, to, |i, op, args| {
         let mut line = String::new();
         for l in labels.get(&i).into_iter().flatten() {
             line += &format!("L{l}:\n")
         }
         line += &match op {
-            None => format!("{i:>8}  .word {:#x}", t.code[i]),
+            None => format!("{i:>8}  .word {:#x}", tables.code[i]),
             Some(0x17) => {
                 let (c, f) = ((args[0] >> 16) as u8, args[0] as u8);
                 let hint: Vec<String> = pushed
@@ -130,11 +130,12 @@ pub fn dis(dir: &Path, range: Option<&String>) -> R {
                     .rev()
                     .filter_map(|v| {
                         if c == 2 || c == 6 && f == 2 {
-                            t.text_at(v)
+                            tables
+                                .text_at(v)
                                 .filter(|b| v > 15 && !b.is_empty())
                                 .map(|b| format!("{:?}", sjis(b)))
                         } else {
-                            t.file(v).filter(|n| v > 999 && !n.is_empty())
+                            tables.file(v).filter(|n| v > 999 && !n.is_empty())
                         }
                     })
                     .collect();
@@ -165,12 +166,12 @@ pub fn dis(dir: &Path, range: Option<&String>) -> R {
                 format!("{i:>8}  {} {}", OPS[op as usize], a.join(", "))
             }
         };
-        if r.is_ok() {
-            r = writeln!(o, "{line}")
+        if written.is_ok() {
+            written = writeln!(out, "{line}")
         }
     });
     // A closed pipe (`| head`) is not an error.
-    match r {
+    match written {
         Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => Err(e.into()),
         _ => Ok(()),
     }

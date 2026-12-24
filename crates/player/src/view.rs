@@ -83,12 +83,12 @@ impl View {
         );
         let size = self.window.inner_size();
         self.painter = match got {
-            Ok(mut g) => match g.attach(self.window.clone().into(), (size.width, size.height)) {
-                Ok(()) => Painter::Gpu(Box::new(g)),
+            Ok(mut gpu) => match gpu.attach(self.window.clone().into(), (size.width, size.height)) {
+                Ok(()) => Painter::Gpu(Box::new(gpu)),
                 // Another card may be the one that is connected to the screen.
                 Err(e) => {
                     eprintln!("{e}");
-                    if n + 1 < g.cards.len() {
+                    if n + 1 < gpu.cards.len() {
                         prepare(&Choice::Auto, n + 1)
                     } else {
                         cpu(context, &self.window)?
@@ -145,7 +145,7 @@ impl View {
         }
     }
     /// The choice after `c`: automatic, every card, the processor.
-    pub fn next(&self, c: &Choice) -> Choice {
+    pub fn next(&self, choice: &Choice) -> Choice {
         let cards = if let Painter::Gpu(g) = &self.painter {
             g.cards.clone()
         } else {
@@ -156,7 +156,7 @@ impl View {
             .chain(cards.into_iter().map(Choice::Card))
             .chain([Choice::Cpu])
             .collect();
-        all[(all.iter().position(|a| a == c).unwrap_or(0) + 1) % all.len()].clone()
+        all[(all.iter().position(|a| a == choice).unwrap_or(0) + 1) % all.len()].clone()
     }
     /// The window has another size than the picture that was shown last. Not every change is announced.
     pub fn outgrown(&self) -> bool {
@@ -165,7 +165,7 @@ impl View {
     /// Brings a picture to the window. False if the window was not ready for it.
     pub fn show(
         &mut self,
-        f: &Arc<Frame>,
+        frame: &Arc<Frame>,
         set: &Settings,
         top: Option<&Shared<Overlay>>,
     ) -> Result<bool, String> {
@@ -174,17 +174,17 @@ impl View {
             self.size = size;
             return Ok(true);
         };
-        let new = self.painted.as_ref().is_none_or(|p| !Arc::ptr_eq(p, f));
+        let new = self.painted.as_ref().is_none_or(|p| !Arc::ptr_eq(p, frame));
         match &mut self.painter {
             Painter::Waiting(..) => return Ok(false),
-            Painter::Gpu(g) => {
+            Painter::Gpu(gpu) => {
                 if new {
-                    g.draw(f)?
+                    gpu.draw(frame)?
                 }
-                self.painted = Some(f.clone());
+                self.painted = Some(frame.clone());
                 self.window.pre_present_notify();
-                g.synchronize(set.sync);
-                if !g.present(
+                gpu.synchronize(set.sync);
+                if !gpu.present(
                     (size.width, size.height),
                     scale::fit(size.width, size.height),
                     set.scaler,
@@ -196,9 +196,9 @@ impl View {
             }
             Painter::Cpu { surface, canvas } => {
                 if new {
-                    f.paint(canvas)
+                    frame.paint(canvas)
                 }
-                self.painted = Some(f.clone());
+                self.painted = Some(frame.clone());
                 surface.resize(w, h).map_err(|e| e.to_string())?;
                 let mut buf = surface.buffer_mut().map_err(|e| e.to_string())?;
                 scale::blit(canvas, &mut buf, size.width, size.height);

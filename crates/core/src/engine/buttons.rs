@@ -14,15 +14,15 @@ impl Engine {
     }
 
     pub(super) fn button_visible(&self, g: usize, i: i32) -> Option<[i32; 4]> {
-        let s = self
+        let sprite = self
             .state
             .sprites
             .get(&(BTN_SLOT + g as i32 * 128 + i))
             .filter(|s| s.visible)?;
-        let (w, h) = self.cell_size(s)?;
+        let (w, h) = self.cell_size(sprite)?;
         let (x, y) = (
-            s.x + s.ox + (s.act.x + s.anim_off.x) as i32,
-            s.y + s.oy + (s.act.y + s.anim_off.y) as i32,
+            sprite.x + sprite.ox + (sprite.act.x + sprite.anim_off.x) as i32,
+            sprite.y + sprite.oy + (sprite.act.y + sprite.anim_off.y) as i32,
         );
         Some([x, y, x + w, y + h])
     }
@@ -46,9 +46,9 @@ impl Engine {
     pub(super) fn buttons(&mut self) -> bool {
         // Handlers to run; the last one runs first.
         let (mut handlers, mut busy) = (vec![], false);
-        for g in 0..self.state.groups.len() {
+        for number in 0..self.state.groups.len() {
             let now = self.state.now;
-            let gr = &self.state.groups[g];
+            let gr = &self.state.groups[number];
             // A locked group does not notice the cursor leaving either.
             if !gr.active || gr.lock_until.is_some_and(|t| now < t) {
                 continue;
@@ -57,16 +57,16 @@ impl Engine {
             if let Some((i, sound)) = gr.down {
                 // A pressed button acts when its sound has ended.
                 match sound {
-                    None => self.press(g, i),
+                    None => self.press(number, i),
                     Some(t) if now >= t => {
                         done = Some(i);
-                        self.state.groups[g].down = None
+                        self.state.groups[number].down = None
                     }
                     _ => {}
                 }
             } else {
-                let hit = self.pointed(g);
-                let gr = &mut self.state.groups[g];
+                let hit = self.pointed(number);
+                let gr = &mut self.state.groups[number];
                 let new = std::mem::replace(&mut gr.hover, hit) != hit;
                 for (i, b) in gr.buttons.iter_mut().filter(|(_, b)| b.enabled) {
                     b.look = (hit == Some(*i)) as i32
@@ -74,16 +74,16 @@ impl Engine {
                 if let Some(i) = hit {
                     let again = gr.buttons[&i].flags & 3 == 2 && self.ext.repeat & keys::LEFT_BUTTON != 0;
                     if self.input.click && gr.buttons[&i].flags & 3 != 0 || again {
-                        self.press(g, i)
+                        self.press(number, i)
                     } else if new {
                         // Several of these may sound at once.
-                        let (se, ch) = (gr.se[0], HOVER_SOUND + g as i32 * 8);
+                        let (se, ch) = (gr.sounds[0], HOVER_SOUND + number as i32 * 8);
                         let ch = (ch..ch + 5).find(|c| !self.sounding(Bus::Se, *c)).unwrap_or(ch);
                         self.play(Bus::Se, ch, &self.name(se), Playing::default(), 0);
                     }
                 }
             }
-            if self.state.groups[g].down.is_some() {
+            if self.state.groups[number].down.is_some() {
                 // Nothing else gets to see the keys meanwhile.
                 busy = true;
                 (
@@ -96,40 +96,40 @@ impl Engine {
                 continue;
             }
             let hurry = self.skipping() || self.advance();
-            let gr = &mut self.state.groups[g];
+            let group = &mut self.state.groups[number];
             if let Some(i) = done {
                 busy = true;
-                let click = gr.buttons.get(&i).map_or(0, |b| b.click);
+                let click = group.buttons.get(&i).map_or(0, |b| b.click);
                 if click != 0 {
-                    gr.pushed = i;
+                    group.pushed = i;
                     handlers.push(click);
                     if !hurry {
                         self.state.locked = now + 100
                     }
                     // A click also counts as leaving the button, which happens first.
-                    if let Some(h) = gr.entered.take() {
-                        gr.offmouse = h;
-                        if let Some(b) = gr.buttons.get(&h) {
+                    if let Some(h) = group.entered.take() {
+                        group.offmouse = h;
+                        if let Some(b) = group.buttons.get(&h) {
                             handlers.push(b.leave)
                         }
                     }
                 }
-            } else if let Some(h) = gr.entered {
+            } else if let Some(h) = group.entered {
                 // Going from one button straight to another leaves the first one now and enters the second one next time.
-                if gr.hover != Some(h) {
-                    if let Some(b) = gr.buttons.get(&h) {
+                if group.hover != Some(h) {
+                    if let Some(b) = group.buttons.get(&h) {
                         handlers.push(b.leave)
                     }
-                    (gr.offmouse, gr.entered) = (h, None);
-                    if gr.hover.is_none() && !hurry {
+                    (group.offmouse, group.entered) = (h, None);
+                    if group.hover.is_none() && !hurry {
                         self.state.locked = now + 50
                     }
                 }
-            } else if let Some(h) = gr.hover
-                && gr.buttons[&h].over != 0
+            } else if let Some(h) = group.hover
+                && group.buttons[&h].over != 0
             {
-                handlers.push(gr.buttons[&h].over);
-                (gr.onmouse, gr.entered) = (h, Some(h));
+                handlers.push(group.buttons[&h].over);
+                (group.onmouse, group.entered) = (h, Some(h));
                 if !hurry {
                     self.state.locked = now + 50
                 }
@@ -142,7 +142,7 @@ impl Engine {
     }
 
     pub(super) fn press(&mut self, g: usize, i: i32) {
-        let (se, ch) = (self.state.groups[g].se[1], HOVER_SOUND + g as i32 * 8 + 5);
+        let (se, ch) = (self.state.groups[g].sounds[1], HOVER_SOUND + g as i32 * 8 + 5);
         self.stop(Bus::Se, ch, 0);
         self.play(Bus::Se, ch, &self.name(se), Playing::default(), 0);
         let end = self.state.sounds.get(&(Bus::Se, ch)).map_or(0, |p| p.until);
@@ -169,9 +169,9 @@ impl Engine {
                 !self.state.text.voice.is_empty(),
             );
             if let Some((g, i)) = self.state.linked[3]
-                && let Some(s) = self.button(g as i32, i)
+                && let Some(sprite) = self.button(g as i32, i)
             {
-                s.visible = named
+                sprite.visible = named
             }
             if let Some((g, i)) = self.state.linked[1] {
                 if !named {
@@ -183,9 +183,9 @@ impl Engine {
                 }
             }
         }
-        for g in 0..self.state.groups.len() {
-            for (&i, b) in &self.state.groups[g].buttons {
-                if let Some(s) = self.state.sprites.get_mut(&(BTN_SLOT + g as i32 * 128 + i)) {
+        for number in 0..self.state.groups.len() {
+            for (&i, b) in &self.state.groups[number].buttons {
+                if let Some(s) = self.state.sprites.get_mut(&(BTN_SLOT + number as i32 * 128 + i)) {
                     s.cell.1 = b.toggle * 3 + b.look
                 }
             }
@@ -228,31 +228,29 @@ impl Engine {
     }
 
     pub fn button_list(&self) -> Vec<String> {
-        let mut v = vec![];
-        for (g, gr) in self.state.groups.iter().enumerate().filter(|g| g.1.active) {
-            for (i, b) in &gr.buttons {
+        let mut lines = vec![];
+        for (number, group) in self.state.groups.iter().enumerate().filter(|g| g.1.active) {
+            for (i, button) in &group.buttons {
                 let n = self
                     .state
                     .sprites
-                    .get(&(BTN_SLOT + g as i32 * 128 + i))
+                    .get(&(BTN_SLOT + number as i32 * 128 + i))
                     .map(|s| &s.src);
-                v.push(format!(
-                    "{g}/{i} at={:?} rect={:?} enabled={} toggle={} look={} lock={:?} {n:?}",
-                    self.state.sprites.get(&(BTN_SLOT + g as i32 * 128 + i)).map(|s| (
-                        s.x,
-                        s.y,
-                        s.color >> 24,
-                        s.visible
-                    )),
-                    self.button_visible(g, *i),
-                    b.enabled,
-                    b.toggle,
-                    b.look,
-                    gr.lock_until
+                lines.push(format!(
+                    "{number}/{i} at={:?} rect={:?} enabled={} toggle={} look={} lock={:?} {n:?}",
+                    self.state
+                        .sprites
+                        .get(&(BTN_SLOT + number as i32 * 128 + i))
+                        .map(|s| (s.x, s.y, s.color >> 24, s.visible)),
+                    self.button_visible(number, *i),
+                    button.enabled,
+                    button.toggle,
+                    button.look,
+                    group.lock_until
                 ));
             }
         }
-        v
+        lines
     }
 
     pub(super) fn button(&mut self, g: i32, i: i32) -> Option<&mut Sprite> {
@@ -268,13 +266,13 @@ impl Engine {
 
     pub(super) fn release_button(&mut self, g: i32, i: i32) {
         self.remove(BTN_SLOT + g * 128 + i);
-        if let Some(gr) = self.state.groups.get_mut(g as usize) {
-            gr.buttons.remove(&i);
-            if gr.hover == Some(i) {
-                gr.hover = None
+        if let Some(group) = self.state.groups.get_mut(g as usize) {
+            group.buttons.remove(&i);
+            if group.hover == Some(i) {
+                group.hover = None
             }
-            if gr.entered == Some(i) {
-                gr.entered = None
+            if group.entered == Some(i) {
+                group.entered = None
             }
         }
     }

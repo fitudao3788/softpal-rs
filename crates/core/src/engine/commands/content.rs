@@ -2,9 +2,9 @@
 use super::*;
 
 impl Engine {
-    pub(super) fn content_command(&mut self, f: u8) {
+    pub(super) fn content_command(&mut self, function: u8) {
         let now = self.state.now;
-        match f {
+        match function {
             3 => {
                 let [a, b] = self.args();
                 let v = find(&upper(self.name_bytes(a)), &upper(self.name_bytes(b))).is_some() as i32;
@@ -44,8 +44,8 @@ impl Engine {
             }
             8 => {
                 let [n] = self.args();
-                let v = self.file_exists(&self.name(n)) as i32;
-                self.ret(v)
+                let found = self.file_exists(&self.name(n)) as i32;
+                self.ret(found)
             }
             9 => {
                 let [dst, fmt] = self.args();
@@ -76,7 +76,7 @@ impl Engine {
             }
             0xd | 0xe | 0x28 => {
                 let [i] = self.args();
-                match f {
+                match function {
                     0xd => self.mark(i),
                     0xe => self.set_access(i, |a| a & !2),
                     _ => self.set_access(i, |_| 0),
@@ -99,8 +99,8 @@ impl Engine {
             }
             0x15 => {
                 let [s] = self.args();
-                let v = self.name_bytes(s).len() as i32;
-                self.ret(v)
+                let result = self.name_bytes(s).len() as i32;
+                self.ret(result)
             }
             0x1c | 0x1d => {}
             0x1e => {
@@ -148,11 +148,11 @@ impl Engine {
             }
             0x21 => {
                 let [h, off, whence] = self.args();
-                if let Some(f) = self.file(h) {
-                    f.pos = (match whence {
+                if let Some(csv) = self.file(h) {
+                    csv.pos = (match whence {
                         0 => 0,
-                        1 => f.pos as i32,
-                        _ => f.cells.len() as i32,
+                        1 => csv.pos as i32,
+                        _ => csv.cells.len() as i32,
                     } + off)
                         .max(0) as usize
                 }
@@ -170,12 +170,12 @@ impl Engine {
             }
             0x24 => {
                 let [a, b, def, dst, file] = self.args();
-                let v = self
+                let bytes = self
                     .ini_get(a, b, file)
                     .map(|s| encoding_rs::SHIFT_JIS.encode(&s).0.into_owned())
                     .unwrap_or_else(|| self.text(def));
-                let n = v.len() as i32;
-                self.set_string(dst, v);
+                let n = bytes.len() as i32;
+                self.set_string(dst, bytes);
                 self.ret(n)
             }
             0x25 => {
@@ -190,11 +190,13 @@ impl Engine {
             // The original runs anything here. Only web pages are let through.
             1 => {
                 let [n] = self.args();
-                let s = sjis(&self.name_bytes(n));
-                if is_page(&s) {
-                    self.events.push(Event::Open(s))
+                let file_name = sjis(&self.name_bytes(n));
+                if is_page(&file_name) {
+                    self.events.push(Event::Open(file_name))
                 } else {
-                    self.report(format!("the script wants to run {s:?}, which is not allowed"))
+                    self.report(format!(
+                        "the script wants to run {file_name:?}, which is not allowed"
+                    ))
                 }
             }
             2 => {
@@ -255,7 +257,7 @@ impl Engine {
                 let ok = self.write_ini(s, k, v.to_string().into_bytes(), n) as i32;
                 self.ret(ok)
             }
-            _ => self.unknown_command(0x12, f),
+            _ => self.unknown_command(0x12, function),
         }
     }
 }
