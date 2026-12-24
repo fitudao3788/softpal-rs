@@ -1,0 +1,54 @@
+//! Commands of the list of texts already read.
+use super::*;
+
+impl Engine {
+    pub(super) fn history_command(&mut self, f: u8) {
+        match f {
+            0 => {
+                self.state.hist = self.args();
+                self.state.hist_rect = [0, 0, width() as i32, height() as i32];
+                self.history.clear()
+            }
+            1 => self.history_begin(),
+            2 => self.hist_view = None,
+            3 => {
+                let v = self.history.len() as i32;
+                self.ret(v)
+            }
+            4 => {
+                let [p] = self.args();
+                let n = self.history.len();
+                if let Some(v) = &mut self.hist_view
+                    && p >= 0
+                    && p as usize <= n
+                {
+                    v.pos = p as usize
+                }
+            }
+            5 => {
+                let v = self.hist_view.as_ref().map_or(0, |v| v.height);
+                self.ret(v)
+            }
+            6 => self.history_input(),
+            7 => {
+                let v = self.hist_view.as_ref().map_or(0, |v| v.pos) as i32;
+                self.ret(v)
+            }
+            8 => {
+                let v = self.hist_view.as_ref().map_or(0, |v| v.top) as i32;
+                self.ret(v)
+            }
+            9 => {
+                let v = self.hist_view.as_ref().map_or(0, |v| v.shown) as i32;
+                self.ret(v)
+            }
+            0xa => self.state.hist_rect = self.args(),
+            0xb => self.history.clear(),
+            0xc => {
+                let [f] = self.args();
+                self.state.hist_icon = f
+            }
+            _ => self.unknown_command(0xe, f),
+        }
+    }
+}
