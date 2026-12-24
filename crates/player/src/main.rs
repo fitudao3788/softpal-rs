@@ -253,17 +253,8 @@ impl App {
         self.settings.rate = if self.settings.rate == ORIGINAL { Rate::Screen } else { ORIGINAL };
         self.settings.store();
         self.refresh.1 = None;
-        let s = match (self.rate(), self.settings.rate == ORIGINAL) {
-            (Some(n), _) => format!("フレームレート: 最大 {n} fps"),
-            (_, true) => "フレームレート: 60 fps (原作と同じ)".into(),
-            _ if self.view.as_ref().is_some_and(|v| !v.enlarges_well()) => "フレームレート: 60 fps (GPU描画のときだけ上がります)".into(),
-            _ => format!("フレームレート: 60 fps (この画面は {} Hz です)", self.refresh.0),
-        };
-        self.tell(&s);
     }
     fn say(&mut self, m: &str) { self.ui.say(m) }
-    /// Tells what a key changed. The settings show it themselves.
-    fn tell(&mut self, m: &str) { if self.ui.panel() != Some(&Panel::Settings) { self.say(m) } }
     /// Tells the rest of the player that a panel came or went.
     fn settle(&mut self, el: &ActiveEventLoop) {
         let acts = self.update_ui();
@@ -334,14 +325,8 @@ impl App {
         }
     }
     fn next_scaler(&mut self) {
-        let (s, name) = if self.settings.scaler == Scaler::Bilinear { (Scaler::Fsr, "FSR") } else { (Scaler::Bilinear, "バイリニア") };
-        (self.settings.scaler, self.dirty) = (s, true);
+        (self.settings.scaler, self.dirty) = (if self.settings.scaler == Scaler::Bilinear { Scaler::Fsr } else { Scaler::Bilinear }, true);
         self.settings.store();
-        let more = self.view.as_ref().map_or("", |v| {
-            let size = v.window.inner_size();
-            if s == Scaler::Bilinear { "" } else if !v.enlarges_well() { " (GPU描画のときだけ効きます)" } else if scale::fit(size.width, size.height).2 <= width() { " (拡大表示のときに効きます)" } else { "" }
-        });
-        self.tell(&format!("拡大方式: {name}{more}"));
     }
     fn next_painter(&mut self) {
         let Some(v) = &self.view else { return };
@@ -553,18 +538,11 @@ impl ApplicationHandler for App {
                     else if let Some(t) = &event.text { self.input.typed += t }
                 }
                 let PhysicalKey::Code(k) = event.physical_key else { return };
-                if resting && !(self.mods.alt_key() && self.ui.panel() == Some(&Panel::Settings)) { return }
+                let settings = k == KeyCode::KeyS && self.mods.alt_key();
+                if resting && !(settings && self.ui.panel() == Some(&Panel::Settings)) { return }
                 if event.repeat || self.opt.debug && !self.typing && self.debug_key(k) { return }
-                if k == KeyCode::Enter && self.mods.alt_key() {
-                    self.toggle_screen();
-                } else if self.mods.alt_key() && !self.typing && k == KeyCode::KeyS {
+                if settings && !self.typing {
                     if resting { self.act(Act::Close) } else { self.ui.open(Panel::Settings) }
-                } else if self.mods.alt_key() && !self.typing && k == KeyCode::KeyF {
-                    self.next_scaler();
-                } else if self.mods.alt_key() && !self.typing && k == KeyCode::KeyH {
-                    self.next_rate();
-                } else if self.mods.alt_key() && !self.typing && k == KeyCode::KeyG {
-                    self.next_painter();
                 } else if !resting {
                     self.input.keys |= key_bit(k);
                     self.input.held |= key_bit(k);
@@ -620,14 +598,6 @@ fn message(m: &str, bad: bool) {
     rfd::MessageDialog::new().set_level(if bad { rfd::MessageLevel::Error } else { rfd::MessageLevel::Info }).set_title("softpal-rs").set_description(m).show();
 }
 
-fn data_dir() -> PathBuf {
-    let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let base = if cfg!(windows) { var("APPDATA") }
-        else if cfg!(target_os = "macos") { var("HOME").map(|h| h.join("Library/Application Support")) }
-        else { var("XDG_DATA_HOME").or_else(|| var("HOME").map(|h| h.join(".local/share"))) };
-    base.unwrap_or_else(|| ".".into()).join("softpal-rs")
-}
-
 fn options() -> Result<Options, String> {
     let (mut game, mut save, mut fullscreen, mut exit_after, mut debug, mut gpu, mut scaler) = (None, None, false, None, false, None, None);
     let mut behind = false;
@@ -663,8 +633,7 @@ fn options() -> Result<Options, String> {
     let game = game.or_else(|| std::env::current_exe().ok()?.parent().map(Path::to_path_buf).filter(|p| is_game(p)))
         .or_else(|| std::env::current_dir().ok().filter(|p| is_game(p)))
         .ok_or("ゲームのフォルダー(.pac ファイルがある場所)を引数に指定してください")?;
-    let name = game.canonicalize().ok().and_then(|p| Some(p.file_name()?.to_owned())).unwrap_or_else(|| "game".into());
-    Ok(Options { save: save.unwrap_or_else(|| data_dir().join(name)), game, fullscreen, exit_after, behind, debug, gpu, scaler, rate, sync, todo })
+    Ok(Options { save: save.unwrap_or_else(|| game.join("save")), game, fullscreen, exit_after, behind, debug, gpu, scaler, rate, sync, todo })
 }
 
 fn run() -> Result<(), String> {
@@ -677,7 +646,7 @@ fn run() -> Result<(), String> {
     let el = EventLoop::new().map_err(|e| e.to_string())?;
     let context = Context::new(el.owned_display_handle()).map_err(|e| e.to_string())?;
     let mut settings = Settings::load(&opt.save);
-    // For this run; it is remembered once something is changed with the keys.
+    // For this run; it is remembered once something is changed in the settings.
     if let Some(c) = &opt.gpu { settings.choice = c.clone() }
     if let Some(s) = opt.scaler { settings.scaler = s }
     if let Some(r) = opt.rate { settings.rate = r }
