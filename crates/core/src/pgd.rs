@@ -120,18 +120,35 @@ fn to_bgra(raw: Vec<u8>, px: usize) -> Vec<u8> {
 /// brightness of every pixel. The factors and the rounding are those of the original.
 fn from_planes(data: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
     let n = w * h;
-    if w % 2 != 0 || h % 2 != 0 { return None }
+    if w % 2 != 0 || h % 2 != 0 {
+        return None;
+    }
     let (blue, rest) = data.split_at_checked(n / 4)?;
     let (red, light) = rest.split_at_checked(n / 4)?;
     let mut out = vec![0; n * 4];
-    if n == 0 { return Some(out) }
-    for (y, (row, light)) in out.chunks_exact_mut(w * 4).zip(light.get(..n)?.chunks_exact(w)).enumerate() {
+    if n == 0 {
+        return Some(out);
+    }
+    for (y, (row, light)) in out
+        .chunks_exact_mut(w * 4)
+        .zip(light.get(..n)?.chunks_exact(w))
+        .enumerate()
+    {
         let at = y / 2 * (w / 2);
-        for (((d, l), u), v) in row.as_chunks_mut::<8>().0.iter_mut().zip(light.as_chunks::<2>().0).zip(&blue[at..]).zip(&red[at..]) {
+        for (((d, l), u), v) in row
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(light.as_chunks::<2>().0)
+            .zip(&blue[at..])
+            .zip(&red[at..])
+        {
             let (u, v) = (*u as i8 as i32, *v as i8 as i32);
             let add = [226 * u, -43 * u - 89 * v, 179 * v];
             for i in 0..2 {
-                for c in 0..3 { d[i * 4 + c] = (((l[i] as i32) << 7) + add[c] >> 7).clamp(0, 255) as u8 }
+                for c in 0..3 {
+                    d[i * 4 + c] = (((l[i] as i32) << 7) + add[c] >> 7).clamp(0, 255) as u8
+                }
                 d[i * 4 + 3] = 255;
             }
         }
@@ -164,7 +181,15 @@ fn decode_depth<'a>(b: &[u8], base: &dyn Fn(&str) -> Option<&'a [u8]>, depth: u8
         if method == Some(2) {
             let (width, height) = (r(0xc)?, r(0x10)?);
             let bgra = from_planes(&data, width as usize, height as usize).ok_or(T)?;
-            return Ok(Image { x: r(4)? as i32, y: r(8)? as i32, width, height, canvas: (r(0x14)?, r(0x18)?), alpha: false, bgra });
+            return Ok(Image {
+                x: r(4)? as i32,
+                y: r(8)? as i32,
+                width,
+                height,
+                canvas: (r(0x14)?, r(0x18)?),
+                alpha: false,
+                bgra,
+            });
         }
         let f = |o| u16_at(&data, o).ok_or(T);
         let (px, w, h) = (px_size(f(2)?)?, f(4)? as usize, f(6)? as usize);
@@ -186,7 +211,9 @@ fn decode_depth<'a>(b: &[u8], base: &dyn Fn(&str) -> Option<&'a [u8]>, depth: u8
         let n = b.get(0xe..0x30).ok_or(T)?;
         let n = &n[..n.iter().position(|&c| c == 0).unwrap_or(n.len())];
         let name = String::from_utf8_lossy(n).into_owned();
-        let src = base(&name).filter(|_| depth < 8).ok_or(Error::MissingBase(name))?;
+        let src = base(&name)
+            .filter(|_| depth < 8)
+            .ok_or(Error::MissingBase(name))?;
         let mut img = decode_depth(src, base, depth + 1)?;
         let data = unlz(b.get(0x38..).ok_or(T)?, u32_at(b, 0x30).ok_or(T)? as usize).ok_or(T)?;
         let raw = unfilter(&data, w, h, px).ok_or(T)?;
@@ -239,13 +266,26 @@ pub fn decode_tga(b: &[u8]) -> Result<Image, Error> {
     Ok(assemble(&raw, w, h, px, w * px, desc & 0x20 == 0, None))
 }
 
-fn assemble(raw: &[u8], w: usize, h: usize, px: usize, stride: usize, flip: bool, pal: Option<&[u8]>) -> Image {
+fn assemble(
+    raw: &[u8],
+    w: usize,
+    h: usize,
+    px: usize,
+    stride: usize,
+    flip: bool,
+    pal: Option<&[u8]>,
+) -> Image {
     let mut out = Vec::with_capacity(w * h * 4);
     for y in 0..h {
         let y = if flip { h - 1 - y } else { y };
         for c in raw[y * stride..][..w * px].chunks_exact(px) {
             out.extend_from_slice(&match (c, pal) {
-                (&[i], Some(p)) => [p[i as usize * 4], p[i as usize * 4 + 1], p[i as usize * 4 + 2], 255],
+                (&[i], Some(p)) => [
+                    p[i as usize * 4],
+                    p[i as usize * 4 + 1],
+                    p[i as usize * 4 + 2],
+                    255,
+                ],
                 (&[v], None) => [v, v, v, 255],
                 (&[b, g, r], _) => [b, g, r, 255],
                 (c, _) => [c[0], c[1], c[2], c[3]],
@@ -253,7 +293,15 @@ fn assemble(raw: &[u8], w: usize, h: usize, px: usize, stride: usize, flip: bool
         }
     }
     let (width, height) = (w as u32, h as u32);
-    Image { x: 0, y: 0, width, height, canvas: (width, height), alpha: px == 4, bgra: out }
+    Image {
+        x: 0,
+        y: 0,
+        width,
+        height,
+        canvas: (width, height),
+        alpha: px == 4,
+        bgra: out,
+    }
 }
 
 pub fn decode_bmp(b: &[u8]) -> Result<Image, Error> {
@@ -268,7 +316,11 @@ pub fn decode_bmp(b: &[u8]) -> Result<Image, Error> {
     let px = bpp as usize / 8;
     let (n, stride) = (h.unsigned_abs() as usize, (w * px).next_multiple_of(4));
     let raw = b.get(off..off + stride * n).ok_or(T)?;
-    let pal = if px == 1 { Some(b.get(14 + hs..14 + hs + 1024).ok_or(T)?) } else { None };
+    let pal = if px == 1 {
+        Some(b.get(14 + hs..14 + hs + 1024).ok_or(T)?)
+    } else {
+        None
+    };
     let mut i = assemble(raw, w, n, px, stride, h > 0, pal);
     i.alpha = false;
     if px == 4 {
@@ -303,7 +355,12 @@ mod tests {
     fn planes() {
         // One block: blue difference 10, red difference -20, brightness 100, 0, 255 and 50.
         let d = [10, 236, 100, 0, 255, 50];
-        assert_eq!(from_planes(&d, 2, 2).unwrap(), [117, 110, 72, 255, 17, 10, 0, 255, 255, 255, 227, 255, 67, 60, 22, 255]);
+        assert_eq!(
+            from_planes(&d, 2, 2).unwrap(),
+            [
+                117, 110, 72, 255, 17, 10, 0, 255, 255, 255, 227, 255, 67, 60, 22, 255
+            ]
+        );
         assert!(from_planes(&d[..5], 2, 2).is_none());
         assert!(from_planes(&d, 3, 2).is_none());
     }
@@ -311,6 +368,9 @@ mod tests {
     fn filters() {
         // row 0: left delta, row 1: up delta
         let d = [1, 2, 10, 0, 0, 5, 0, 0, 1, 1, 1, 1, 1, 1];
-        assert_eq!(unfilter(&d, 2, 2, 3).unwrap(), [10, 0, 0, 5, 0, 0, 9, 255, 255, 4, 255, 255]);
+        assert_eq!(
+            unfilter(&d, 2, 2, 3).unwrap(),
+            [10, 0, 0, 5, 0, 0, 9, 255, 255, 4, 255, 255]
+        );
     }
 }

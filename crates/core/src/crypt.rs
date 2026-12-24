@@ -15,7 +15,9 @@ pub fn scramble(data: &mut [u8]) {
 }
 /// Decrypts in place. Tables whose first byte is not `$` are stored in the clear.
 pub fn decrypt(data: &mut [u8]) {
-    if data.first() == Some(&b'$') && data.len() >= 16 { unscramble(&mut data[16..]) }
+    if data.first() == Some(&b'$') && data.len() >= 16 {
+        unscramble(&mut data[16..])
+    }
 }
 
 #[cfg(test)]

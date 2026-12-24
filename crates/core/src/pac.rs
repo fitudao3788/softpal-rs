@@ -2,11 +2,18 @@
 //! with the number of entries and keep the table at 0x3fe.
 use crate::font::{Font, Fonts};
 use memmap2::Mmap;
-use std::{collections::HashMap, fs::File, io, path::{Path, PathBuf}};
+use std::{
+    collections::HashMap,
+    fs::File,
+    io,
+    path::{Path, PathBuf},
+};
 
 const TABLE: usize = 0x804;
 /// Extensions of game data that may lie next to the archives.
-const LOOSE: &[&str] = &["pgd", "tga", "bmp", "ogg", "ani", "csv", "mix", "dat", "src", "ini", "txt", "mpg"];
+const LOOSE: &[&str] = &[
+    "pgd", "tga", "bmp", "ogg", "ani", "csv", "mix", "dat", "src", "ini", "txt", "mpg",
+];
 const ENTRY: usize = 40;
 const OLD_TABLE: usize = 0x3fe;
 
@@ -33,7 +40,11 @@ impl Pac {
         // SAFETY: the archive is opened read-only and game data is not modified while running.
         let map = unsafe { Mmap::map(&file)? };
         let index = parse_index(&map)?;
-        Ok(Self { path: path.to_path_buf(), map, index })
+        Ok(Self {
+            path: path.to_path_buf(),
+            map,
+            index,
+        })
     }
     pub fn get(&self, name: &str) -> Option<&[u8]> {
         let &(o, s) = self.index.get(&name.to_ascii_uppercase())?;
@@ -46,7 +57,10 @@ impl Pac {
 
 fn parse_index(b: &[u8]) -> io::Result<HashMap<String, (usize, usize)>> {
     if b.get(..4) != Some(b"PAC ") {
-        return [16, 32].into_iter().find_map(|n| old_index(b, n)).ok_or_else(|| bad("not a PAC archive"));
+        return [16, 32]
+            .into_iter()
+            .find_map(|n| old_index(b, n))
+            .ok_or_else(|| bad("not a PAC archive"));
     }
     let n = u32_at(b, 8).ok_or_else(|| bad("truncated"))? as usize;
     let table = n
@@ -75,8 +89,13 @@ fn old_index(b: &[u8], len: usize) -> Option<HashMap<String, (usize, usize)>> {
     for (i, e) in b.get(OLD_TABLE..end)?.chunks_exact(len + 8).enumerate() {
         let (size, off) = (u32_at(e, len)? as usize, u32_at(e, len + 4)? as usize);
         let name = &e[..e[..len].iter().position(|&c| c == 0).unwrap_or(len)];
-        if i == 0 && off != end || off < end || off.checked_add(size)? > b.len() || name.is_empty() { return None }
-        index.insert(encoding_rs::SHIFT_JIS.decode(name).0.to_ascii_uppercase(), (off, size));
+        if i == 0 && off != end || off < end || off.checked_add(size)? > b.len() || name.is_empty() {
+            return None;
+        }
+        index.insert(
+            encoding_rs::SHIFT_JIS.decode(name).0.to_ascii_uppercase(),
+            (off, size),
+        );
     }
     Some(index)
 }
@@ -102,22 +121,49 @@ impl Assets {
         pacs.sort_by(|a, b| a.0.cmp(&b.0));
         let mut loose = HashMap::new();
         for d in [dir.to_path_buf(), dir.join("data")] {
-            for p in std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()) {
-                if !p.extension().is_some_and(|x| LOOSE.iter().any(|l| x.eq_ignore_ascii_case(l))) { continue }
+            for p in std::fs::read_dir(d)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .map(|e| e.path())
+            {
+                if !p
+                    .extension()
+                    .is_some_and(|x| LOOSE.iter().any(|l| x.eq_ignore_ascii_case(l)))
+                {
+                    continue;
+                }
                 let f = File::open(&p)?;
-                if f.metadata()?.len() == 0 { continue }
+                if f.metadata()?.len() == 0 {
+                    continue;
+                }
                 // SAFETY: as for archives, the game folder is not modified while the program runs.
                 let m = unsafe { Mmap::map(&f)? };
-                loose.entry(p.file_name().unwrap().to_string_lossy().to_uppercase()).or_insert((p, m));
+                loose
+                    .entry(p.file_name().unwrap().to_string_lossy().to_uppercase())
+                    .or_insert((p, m));
             }
         }
         if pacs.is_empty() && !loose.contains_key("SCRIPT.SRC") {
-            return Err(io::Error::new(io::ErrorKind::NotFound, "no .pac archives in folder"));
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "no .pac archives in folder",
+            ));
         }
-        Ok(Self { pacs, loose, fonts: Fonts::default() })
+        Ok(Self {
+            pacs,
+            loose,
+            fonts: Fonts::default(),
+        })
     }
     pub fn get(&self, name: &str) -> Option<&[u8]> {
-        self.pacs.iter().find_map(|(_, p)| p.get(name)).or_else(|| if self.loose.is_empty() { None } else { self.loose.get(&name.to_uppercase()).map(|l| &*l.1) })
+        self.pacs.iter().find_map(|(_, p)| p.get(name)).or_else(|| {
+            if self.loose.is_empty() {
+                None
+            } else {
+                self.loose.get(&name.to_uppercase()).map(|l| &*l.1)
+            }
+        })
     }
     pub fn load_font(&mut self, name: &str) -> bool {
         let mut f = std::mem::take(&mut self.fonts);
@@ -130,11 +176,15 @@ impl Assets {
         f.load_symbols(self, name);
         self.fonts = f;
     }
-    pub fn font(&self, kind: i32) -> Option<Font<'_>> { self.fonts.get(self, kind) }
+    pub fn font(&self, kind: i32) -> Option<Font<'_>> {
+        self.fonts.get(self, kind)
+    }
     /// Archive, offset and size of an entry, for readers that stream it.
     pub fn locate(&self, name: &str) -> Option<(&Path, u64, u64)> {
         let name = name.to_ascii_uppercase();
-        self.pacs.iter().find_map(|(_, p)| p.index.get(&name).map(|(o, s)| (&*p.path, *o as u64, *s as u64)))
+        self.pacs
+            .iter()
+            .find_map(|(_, p)| p.index.get(&name).map(|(o, s)| (&*p.path, *o as u64, *s as u64)))
             .or_else(|| self.loose.get(&name).map(|(p, m)| (&**p, 0, m.len() as u64)))
     }
     pub fn archives(&self) -> impl Iterator<Item = (&str, &Pac)> {

@@ -12,10 +12,18 @@ const ARGS: usize = 0x1741; // type 8, 512 words
 const SIZE: usize = ARGS + 512;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum FrameKind { Call, Button, Thread }
+pub enum FrameKind {
+    Call,
+    Button,
+    Thread,
+}
 
 #[derive(Clone, Debug)]
-pub struct Frame<B> { pub pc: usize, pub kind: FrameKind, pub block: B }
+pub struct Frame<B> {
+    pub pc: usize,
+    pub kind: FrameKind,
+    pub block: B,
+}
 
 #[derive(Clone)]
 pub struct Vm<B> {
@@ -29,14 +37,34 @@ pub struct Vm<B> {
     pub saved: Vec<Vec<i32>>,
 }
 
-enum Loc { Mem(usize), Table(usize), Imm(i32) }
+enum Loc {
+    Mem(usize),
+    Table(usize),
+    Imm(i32),
+}
 
 #[derive(Debug, PartialEq)]
-pub enum Step { Next, Syscall(u8, u8), Returned(FrameKind), Reset, Restart, End, Fault(String) }
+pub enum Step {
+    Next,
+    Syscall(u8, u8),
+    Returned(FrameKind),
+    Reset,
+    Restart,
+    End,
+    Fault(String),
+}
 
 impl<B: Default> Vm<B> {
     pub fn new(t: &Tables) -> Self {
-        Self { mem: vec![0; SIZE], table: t.mem.clone(), sp: 0, pc: t.entry() as usize / 4, ret: 0, frames: vec![], saved: vec![] }
+        Self {
+            mem: vec![0; SIZE],
+            table: t.mem.clone(),
+            sp: 0,
+            pc: t.entry() as usize / 4,
+            ret: 0,
+            frames: vec![],
+            saved: vec![],
+        }
     }
     fn idx(base: usize, len: usize, i: i32) -> Option<usize> {
         usize::try_from(i).ok().filter(|&i| i < len).map(|i| base + i)
@@ -97,13 +125,17 @@ impl<B: Default> Vm<B> {
         self.mem[STACK + self.sp]
     }
     pub fn set_ret(&mut self, v: i32) {
-        if self.ret < 255 { self.mem[LOCAL + self.ret] = v }
+        if self.ret < 255 {
+            self.mem[LOCAL + self.ret] = v
+        }
     }
     pub fn array_get(&self, i: i32) -> i32 {
         Self::idx(ARRAY, 4096, i).map_or(0, |i| self.mem[i])
     }
     pub fn array_set(&mut self, i: i32, v: i32) {
-        if let Some(i) = Self::idx(ARRAY, 4096, i) { self.mem[i] = v }
+        if let Some(i) = Self::idx(ARRAY, 4096, i) {
+            self.mem[i] = v
+        }
     }
     pub fn global(&self, i: i32) -> i32 {
         Self::idx(GLOBAL, 1024, i).map_or(0, |i| self.mem[i])
@@ -111,14 +143,30 @@ impl<B: Default> Vm<B> {
     pub fn work(&self, i: i32) -> i32 {
         Self::idx(WORK, 512, i).map_or(0, |i| self.mem[i])
     }
-    pub fn base(&self) -> i32 { self.mem[BASE] }
-    pub fn arg_top(&self) -> i32 { self.mem[ARG_TOP] }
-    pub fn globals(&self) -> &[i32] { &self.mem[GLOBAL..GLOBAL + 1024] }
-    pub fn globals_mut(&mut self) -> &mut [i32] { &mut self.mem[GLOBAL..GLOBAL + 1024] }
-    pub fn work_mem(&self) -> &[i32] { &self.mem[WORK..WORK + 512] }
-    pub fn work_mem_mut(&mut self) -> &mut [i32] { &mut self.mem[WORK..WORK + 512] }
-    pub fn stack(&self) -> &[i32] { &self.mem[STACK..STACK + 64] }
-    pub fn args(&self) -> &[i32] { &self.mem[ARGS..ARGS + 512] }
+    pub fn base(&self) -> i32 {
+        self.mem[BASE]
+    }
+    pub fn arg_top(&self) -> i32 {
+        self.mem[ARG_TOP]
+    }
+    pub fn globals(&self) -> &[i32] {
+        &self.mem[GLOBAL..GLOBAL + 1024]
+    }
+    pub fn globals_mut(&mut self) -> &mut [i32] {
+        &mut self.mem[GLOBAL..GLOBAL + 1024]
+    }
+    pub fn work_mem(&self) -> &[i32] {
+        &self.mem[WORK..WORK + 512]
+    }
+    pub fn work_mem_mut(&mut self) -> &mut [i32] {
+        &mut self.mem[WORK..WORK + 512]
+    }
+    pub fn stack(&self) -> &[i32] {
+        &self.mem[STACK..STACK + 64]
+    }
+    pub fn args(&self) -> &[i32] {
+        &self.mem[ARGS..ARGS + 512]
+    }
     /// Overwrites the regions a save file contains; the others keep their values.
     pub fn restore(&mut self, globals: &[i32], stack: &[i32], args: &[i32], base: i32, arg_top: i32) {
         self.mem[GLOBAL..GLOBAL + 1024].copy_from_slice(globals);
@@ -134,21 +182,36 @@ impl<B: Default> Vm<B> {
         self.frames.clear();
         self.saved.clear();
     }
-    pub fn clear_globals(&mut self) { self.mem[GLOBAL..GLOBAL + 1024].fill(0) }
+    pub fn clear_globals(&mut self) {
+        self.mem[GLOBAL..GLOBAL + 1024].fill(0)
+    }
     pub fn save_array(&mut self) {
-        if self.saved.len() < 32 { self.saved.push(self.mem[ARRAY..WORK].to_vec()) }
+        if self.saved.len() < 32 {
+            self.saved.push(self.mem[ARRAY..WORK].to_vec())
+        }
     }
     pub fn restore_array(&mut self) {
-        if let Some(v) = self.saved.pop() { self.mem[ARRAY..WORK].copy_from_slice(&v) }
+        if let Some(v) = self.saved.pop() {
+            self.mem[ARRAY..WORK].copy_from_slice(&v)
+        }
     }
     pub fn call(&mut self, target: usize, kind: FrameKind, block: B) {
-        self.frames.push(Frame { pc: self.pc, kind, block });
+        self.frames.push(Frame {
+            pc: self.pc,
+            kind,
+            block,
+        });
         self.pc = target;
     }
 
     pub fn step(&mut self, t: &Tables) -> Step {
         let at = self.pc;
-        self.exec(t).unwrap_or_else(|| Step::Fault(format!("bad operand or memory access at word {at}, code {:#x}", t.code.get(at).copied().unwrap_or(0))))
+        self.exec(t).unwrap_or_else(|| {
+            Step::Fault(format!(
+                "bad operand or memory access at word {at}, code {:#x}",
+                t.code.get(at).copied().unwrap_or(0)
+            ))
+        })
     }
 
     fn exec(&mut self, t: &Tables) -> Option<Step> {
@@ -156,7 +219,10 @@ impl<B: Default> Vm<B> {
         let op = *code.get(self.pc)?;
         self.pc += 1;
         if op >> 16 != 1 {
-            return Some(Step::Fault(format!("invalid opcode {op:#x} at word {}", self.pc - 1)));
+            return Some(Step::Fault(format!(
+                "invalid opcode {op:#x} at word {}",
+                self.pc - 1
+            )));
         }
         let label = |id: i32| t.label(id).map(|b| b as usize / 4);
         match op & 0xffff {
@@ -170,7 +236,13 @@ impl<B: Default> Vm<B> {
                     0x02 => a.wrapping_add(b),
                     0x03 => a.wrapping_sub(b),
                     0x04 => a.wrapping_mul(b),
-                    0x05 => if b == 0 { a } else { a.wrapping_div(b) },
+                    0x05 => {
+                        if b == 0 {
+                            a
+                        } else {
+                            a.wrapping_div(b)
+                        }
+                    }
                     0x06 => a & b,
                     0x07 => a | b,
                     0x08 => a ^ b,
@@ -182,7 +254,13 @@ impl<B: Default> Vm<B> {
                     0x11 => (a > b) as i32,
                     0x12 => (a != 0 || b != 0) as i32,
                     0x13 => (a != 0 && b != 0) as i32,
-                    0x1a => if b == 0 { 0 } else { a.wrapping_rem(b) },
+                    0x1a => {
+                        if b == 0 {
+                            0
+                        } else {
+                            a.wrapping_rem(b)
+                        }
+                    }
                     0x1b => a.wrapping_shl(b as u32),
                     _ => a.wrapping_shr(b as u32),
                 };
@@ -196,19 +274,27 @@ impl<B: Default> Vm<B> {
                 let id = *code.get(self.pc)? as i32;
                 self.pc += 1;
                 let c = self.operand(code)?;
-                if self.read(&c)? == 0 { self.pc = label(id)? }
+                if self.read(&c)? == 0 {
+                    self.pc = label(id)?
+                }
             }
             0x0b => {
                 let l = self.operand(code)?;
                 let to = label(self.read(&l)?)?;
-                if self.frames.len() > 4096 { return Some(Step::Fault("call stack overflow".into())) }
+                if self.frames.len() > 4096 {
+                    return Some(Step::Fault("call stack overflow".into()));
+                }
                 self.call(to, FrameKind::Call, B::default());
             }
             o @ (0x14 | 0x1d) => {
                 let i = (*code.get(self.pc)? & 0xffff) as i32;
                 self.pc += 1;
                 let i = Self::idx(LOCAL, 255, i)?;
-                self.mem[i] = if o == 0x14 { (self.mem[i] == 0) as i32 } else { self.mem[i].wrapping_neg() };
+                self.mem[i] = if o == 0x14 {
+                    (self.mem[i] == 0) as i32
+                } else {
+                    self.mem[i].wrapping_neg()
+                };
             }
             0x15 => return Some(Step::End),
             0x16 => {}
@@ -219,7 +305,9 @@ impl<B: Default> Vm<B> {
                 return Some(Step::Syscall((f >> 16) as u8, f as u8));
             }
             0x18 => {
-                let Some(f) = self.frames.last() else { return Some(Step::Restart) };
+                let Some(f) = self.frames.last() else {
+                    return Some(Step::Restart);
+                };
                 self.pc = f.pc;
                 return Some(Step::Returned(f.kind)); // engine pops the frame to recover its block
             }
@@ -263,22 +351,56 @@ mod tests {
         let mut code = vec![0, 0, 12];
         code.extend_from_slice(body);
         code.push(0x10015);
-        let t = Tables { code, text: vec![], files: vec![], mem: vec![0; 16], points: vec![0; 5] };
+        let t = Tables {
+            code,
+            text: vec![],
+            files: vec![],
+            mem: vec![0; 16],
+            points: vec![0; 5],
+        };
         let mut vm = Vm::new(&t);
         loop {
-            match vm.step(&t) { Step::Next => {} Step::End => return vm, s => panic!("{s:?}") }
+            match vm.step(&t) {
+                Step::Next => {}
+                Step::End => return vm,
+                s => panic!("{s:?}"),
+            }
         }
     }
     const L0: u32 = 0x4000_0000;
     #[test]
     fn arithmetic_and_indirect() {
         // l0 = 5; g[l0] = 7; l1 = g[l0]; l1 *= -3
-        let vm = run(&[0x10001, L0, 5, 0x10001, 0x1000_0000, 7, 0x10001, L0 + 1, 0x1000_0000, 0x10001, L0 + 2, 3, 0x1001d, L0 + 2, 0x10004, L0 + 1, L0 + 2]);
+        let vm = run(&[
+            0x10001,
+            L0,
+            5,
+            0x10001,
+            0x1000_0000,
+            7,
+            0x10001,
+            L0 + 1,
+            0x1000_0000,
+            0x10001,
+            L0 + 2,
+            3,
+            0x1001d,
+            L0 + 2,
+            0x10004,
+            L0 + 1,
+            L0 + 2,
+        ]);
         assert_eq!((vm.mem[LOCAL], vm.mem[LOCAL + 1], vm.global(5)), (5, -21, 7));
     }
     #[test]
     fn far_index_faults() {
-        let t = Tables { code: vec![0, 0, 12, 0x10001, L0, 0x8000, 0x10001, 0x1000_0000, 1], text: vec![], files: vec![], mem: vec![], points: vec![] };
+        let t = Tables {
+            code: vec![0, 0, 12, 0x10001, L0, 0x8000, 0x10001, 0x1000_0000, 1],
+            text: vec![],
+            files: vec![],
+            mem: vec![],
+            points: vec![],
+        };
         let mut vm: Vm<()> = Vm::new(&t);
         assert_eq!(vm.step(&t), Step::Next);
         assert!(matches!(vm.step(&t), Step::Fault(_)));
@@ -286,7 +408,25 @@ mod tests {
     #[test]
     fn stack_args() {
         // push 1, push 2, move both to args, l0 = arg1 (type 8), drop
-        let vm = run(&[0x1001f, 1, 0x1001f, 2, 0x10020, 2, 0x10001, L0, 0x8000_0001, 0x10001, L0 + 1, 0x8000_0002, 0x10021, 2]);
-        assert_eq!((vm.mem[LOCAL], vm.mem[LOCAL + 1], vm.sp, vm.mem[ARG_TOP]), (1, 2, 0, 0));
+        let vm = run(&[
+            0x1001f,
+            1,
+            0x1001f,
+            2,
+            0x10020,
+            2,
+            0x10001,
+            L0,
+            0x8000_0001,
+            0x10001,
+            L0 + 1,
+            0x8000_0002,
+            0x10021,
+            2,
+        ]);
+        assert_eq!(
+            (vm.mem[LOCAL], vm.mem[LOCAL + 1], vm.sp, vm.mem[ARG_TOP]),
+            (1, 2, 0, 0)
+        );
     }
 }

@@ -1,14 +1,30 @@
 //! Movies: MPEG-1 streams decoded on their own thread, a few pictures ahead.
-use crate::{mpeg::{Demux, Section, Video}, scene::{height, width}};
-use std::{fs::File, path::PathBuf, sync::mpsc::{Receiver, sync_channel}};
+use crate::{
+    mpeg::{Demux, Section, Video},
+    scene::{height, width},
+};
+use std::{
+    fs::File,
+    path::PathBuf,
+    sync::mpsc::{Receiver, sync_channel},
+};
 
 /// A movie file or the part of an archive that holds one.
 #[derive(Clone, Debug, PartialEq)]
-pub struct MovieInput { pub path: PathBuf, pub start: u64, pub len: u64 }
+pub struct MovieInput {
+    pub path: PathBuf,
+    pub start: u64,
+    pub len: u64,
+}
 
 impl MovieInput {
-    pub fn file(path: PathBuf) -> std::io::Result<Self> { let len = path.metadata()?.len(); Ok(Self { path, start: 0, len }) }
-    pub fn open(&self) -> std::io::Result<Section<File>> { Section::new(File::open(&self.path)?, self.start, self.len) }
+    pub fn file(path: PathBuf) -> std::io::Result<Self> {
+        let len = path.metadata()?.len();
+        Ok(Self { path, start: 0, len })
+    }
+    pub fn open(&self) -> std::io::Result<Section<File>> {
+        Section::new(File::open(&self.path)?, self.start, self.len)
+    }
     /// The MPEG audio stream, empty for silent movies.
     pub fn audio(&self) -> std::io::Result<Vec<u8>> {
         let mut d = Demux::new(self.open()?, false);
@@ -35,23 +51,45 @@ impl Movie {
     pub fn open(input: &MovieInput, now: u64, looped: bool, fill: bool) -> std::io::Result<Self> {
         let mut v = Video::new(input.open()?);
         let first = v.next_picture().ok_or(std::io::ErrorKind::InvalidData)?;
-        let (w, h) = if fill { (width() as usize, height() as usize) } else { (first.width, first.height) };
+        let (w, h) = if fill {
+            (width() as usize, height() as usize)
+        } else {
+            (first.width, first.height)
+        };
         let frame = first.to_bgrx(w, h);
         let rate = v.rate as u64;
         let (tx, rx) = sync_channel(4);
         let _ = tx.send(frame);
         std::thread::spawn(move || {
             loop {
-                while let Some(p) = v.next_picture() { if tx.send(p.to_bgrx(w, h)).is_err() { return } }
-                if !looped || !v.rewind() { return }
+                while let Some(p) = v.next_picture() {
+                    if tx.send(p.to_bgrx(w, h)).is_err() {
+                        return;
+                    }
+                }
+                if !looped || !v.rewind() {
+                    return;
+                }
             }
         });
-        Ok(Self { rx, frame: vec![], size: (w as u32, h as u32), rate, shown: None, start: now, ended: false, paused: None })
+        Ok(Self {
+            rx,
+            frame: vec![],
+            size: (w as u32, h as u32),
+            rate,
+            shown: None,
+            start: now,
+            ended: false,
+            paused: None,
+        })
     }
     pub fn pause(&mut self, on: bool, now: u64) {
         match (self.paused, on) {
             (None, true) => self.paused = Some(now),
-            (Some(t), false) => { self.start += now.saturating_sub(t); self.paused = None }
+            (Some(t), false) => {
+                self.start += now.saturating_sub(t);
+                self.paused = None
+            }
             _ => {}
         }
     }
@@ -62,7 +100,11 @@ impl Movie {
         let mut changed = false;
         while !self.ended && self.shown.is_none_or(|s| s < want) {
             match self.rx.recv() {
-                Ok(f) => { self.frame = f; self.shown = Some(self.shown.map_or(0, |s| s + 1)); changed = true }
+                Ok(f) => {
+                    self.frame = f;
+                    self.shown = Some(self.shown.map_or(0, |s| s + 1));
+                    changed = true
+                }
                 Err(_) => self.ended = true,
             }
         }
