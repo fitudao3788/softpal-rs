@@ -26,14 +26,17 @@ impl Engine {
         } else {
             1.0
         };
-        let v = self.level(MASTER);
+        let master = self.level(MASTER);
         for (bus, gain) in [
             (Bus::Bgm, self.level(BGM) * duck),
             (Bus::Se, 1.0),
             (Bus::Voice, self.level(VOICE)),
             (Bus::Bgv, self.level(BGV)),
         ] {
-            self.events.push(Event::Volume { bus, gain: v * gain });
+            self.events.push(Event::Volume {
+                bus,
+                gain: master * gain,
+            });
         }
         // Effects have three categories with their own level.
         let se: Vec<(i32, f32)> = self
@@ -168,7 +171,7 @@ impl Engine {
     }
 
     pub(super) fn pause(&mut self, bus: Bus, ch: i32, paused: bool, fade: i32) {
-        for (k, playing) in self
+        for (channel, playing) in self
             .state
             .sounds
             .iter_mut()
@@ -177,7 +180,7 @@ impl Engine {
             playing.paused = paused;
             self.events.push(Event::Pause {
                 bus,
-                ch: k.1,
+                ch: channel.1,
                 paused,
                 fade: fade.max(0) as u32,
             });
@@ -228,7 +231,12 @@ impl Engine {
         let fade = self.fade(Bus::Voice, flags, fade);
         // .MIX files are lists of 32-byte names played together.
         let names = match self.assets.get(&format!("{name}.MIX")) {
-            Some(m) => m.chunks_exact(32).map(|e| sjis(e).to_uppercase()).collect(),
+            Some(m) => m
+                .as_chunks::<32>()
+                .0
+                .iter()
+                .map(|e| sjis(e).to_uppercase())
+                .collect(),
             None => vec![name.to_string()],
         };
         for (i, n) in names.iter().enumerate() {

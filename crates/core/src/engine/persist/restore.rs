@@ -280,14 +280,14 @@ impl Engine {
             })
             .collect();
         state.next_string = save.next_string as usize % 8;
-        for (d, b) in state.strings.iter_mut().zip(save.strings.chunks_exact(255)) {
+        for (d, b) in state.strings.iter_mut().zip(save.strings.as_chunks::<255>().0) {
             *d = get_str(b).to_vec()
         }
         state.priority = save.base_priority;
     }
 
     fn restore_buttons(&mut self, save: &SaveFile) {
-        for (g, saved) in save.groups.iter().enumerate().filter(|g| g.1.active != 0) {
+        for (number, saved) in save.groups.iter().enumerate().filter(|g| g.1.active != 0) {
             let mut group = Group {
                 active: true,
                 sounds: saved.se.map(|s| if s == 0 { NONE } else { s }),
@@ -298,7 +298,7 @@ impl Engine {
             };
             for (l, k) in saved.linked.iter().zip([0, 2, 1, 3]) {
                 if *l >= 0 {
-                    self.state.linked[k] = Some((g, *l))
+                    self.state.linked[k] = Some((number, *l))
                 }
             }
             for (&i, button) in &saved.buttons {
@@ -311,22 +311,24 @@ impl Engine {
                 }) {
                     s.rect = None
                 }
-                let l = |n: usize| self.tables.label_id(button.link[n]);
+                let label = |n: usize| self.tables.label_id(button.link[n]);
                 group.buttons.insert(
                     i as i32,
                     Button {
-                        click: l(1),
-                        over: l(2),
-                        leave: l(3),
+                        click: label(1),
+                        over: label(2),
+                        leave: label(3),
                         enabled: true,
                         toggle: 0,
                         flags: 1,
                         look: 0,
                     },
                 );
-                self.state.sprites.insert(BTN_SLOT + g as i32 * 128 + i as i32, s);
+                self.state
+                    .sprites
+                    .insert(BTN_SLOT + number as i32 * 128 + i as i32, s);
             }
-            self.state.groups[g] = group;
+            self.state.groups[number] = group;
         }
     }
 
@@ -436,11 +438,11 @@ impl Engine {
             let Some(d) = d.as_ref().filter(|d| d.flags & FLAG_MIX != 0) else {
                 continue;
             };
-            for (slot, o) in d.ops.iter().enumerate().filter(|o| o.1[0] != 0) {
-                if o[0] & CHILD != 0 {
+            for (slot, op) in d.ops.iter().enumerate().filter(|o| o.1[0] != 0) {
+                if op[0] & CHILD != 0 {
                     let Some(a) = save
                         .sprites
-                        .get(o[1] as usize)
+                        .get(op[1] as usize)
                         .and_then(Option::as_ref)
                         .map(|c| &c.image.attr)
                     else {
@@ -458,15 +460,15 @@ impl Engine {
                             half(a[21], true),
                         ],
                     };
-                    if let Some(c) = self.state.sprites.get_mut(&o[1]) {
+                    if let Some(c) = self.state.sprites.get_mut(&op[1]) {
                         c.rel = Some(rel)
                     }
                 }
-                if o[0] & !CHILD != 0 {
-                    self.mix(i as i32, *o)
+                if op[0] & !CHILD != 0 {
+                    self.mix(i as i32, *op)
                 }
                 if let Some(s) = self.state.sprites.get_mut(&(i as i32)) {
-                    s.ops[slot] = *o
+                    s.ops[slot] = *op
                 }
             }
         }
@@ -475,7 +477,9 @@ impl Engine {
     fn restore_history(&mut self, save: &SaveFile) {
         self.history = save
             .history
-            .chunks_exact(save::HISTORY_ENTRY)
+            .as_chunks::<{ save::HISTORY_ENTRY }>()
+            .0
+            .iter()
             .take(save.history_count.min(save::HISTORY_LEN as u32) as usize)
             .map(|e| History {
                 name: get_str(&e[..255]).to_vec(),
@@ -603,15 +607,15 @@ impl Engine {
         self.state.pan = save
             .pan
             .iter()
-            .map(|p| {
+            .map(|pan| {
                 (
-                    if p.1 != 0 || p.2[0] == 0 {
-                        p.0
+                    if pan.1 != 0 || pan.2[0] == 0 {
+                        pan.0
                     } else {
-                        table_id(p.0)
+                        table_id(pan.0)
                     },
-                    p.1 != 0,
-                    sjis(&p.2).to_uppercase(),
+                    pan.1 != 0,
+                    sjis(&pan.2).to_uppercase(),
                 )
             })
             .collect();

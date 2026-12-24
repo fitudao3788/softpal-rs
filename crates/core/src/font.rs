@@ -103,13 +103,13 @@ impl Fonts {
 impl<'a> Font<'a> {
     pub fn packed(data: &'a [u8]) -> Option<Self> {
         // The file ends with a 56 byte TEXTMETRIC.
-        let tm = data.len().checked_sub(56)?;
+        let metrics = data.len().checked_sub(56)?;
         Some(Self {
             kind: Kind::Packed(data),
             symbols: None,
             id: BUNDLED as u8,
-            height: (u32_at(data, tm)? as i32 - u32_at(data, tm + 12)? as i32).max(1),
-            ascent: u32_at(data, tm + 4)? as i32,
+            height: (u32_at(data, metrics)? as i32 - u32_at(data, metrics + 12)? as i32).max(1),
+            ascent: u32_at(data, metrics + 4)? as i32,
         })
     }
     pub fn glyph(&self, code: u16) -> Option<Glyph<'a>> {
@@ -372,15 +372,15 @@ impl ttf_parser::OutlineBuilder for Pen {
 impl Outline {
     fn glyph<'a>(&self, code: u16) -> Option<Glyph<'a>> {
         let mut g = self.glyphs.lock().unwrap_or_else(|e| e.into_inner());
-        let r = g.entry(code).or_insert_with(|| self.raster(code)).clone()?;
+        let drawn = g.entry(code).or_insert_with(|| self.raster(code)).clone()?;
         Some(Glyph {
-            w: r.w,
-            h: r.h,
-            x: r.x,
-            y: r.y,
-            advance: r.advance,
-            stride: r.w as usize,
-            bits: Bits::Shared(r.bits),
+            w: drawn.w,
+            h: drawn.h,
+            x: drawn.x,
+            y: drawn.y,
+            advance: drawn.advance,
+            stride: drawn.w as usize,
+            bits: Bits::Shared(drawn.bits),
         })
     }
     fn raster(&self, code: u16) -> Option<Raster> {
@@ -587,29 +587,13 @@ pub fn layout(font: &Font, text: &[u8], size: f32, width: i32, height: i32, gap:
                         flow.length += wide
                     }
                     let below = text[i..].windows(3).position(|w| w == b"</r").unwrap_or(0) as i32 / 2 * cur;
-                    let mut at = x + ((below - wide) >> 1).max(0);
                     if gap > 0 {
-                        for c in codes(ruby) {
-                            flow.glyphs.push(Placed {
-                                code: c,
-                                x: at as f32,
-                                y: y as f32,
-                                size: gap as f32,
-                                color,
-                                edge,
-                                ruby: true,
-                            });
-                            at += font.step(c, gap);
-                        }
+                        let at = x + ((below - wide) >> 1).max(0);
+                        place_ruby(font, ruby, (at, y), gap, (color, edge), &mut flow.glyphs)
                     }
                 }
                 [b's', rest @ ..] => {
-                    let d: String = rest
-                        .iter()
-                        .filter(|c| c.is_ascii_digit())
-                        .map(|&c| c as char)
-                        .collect();
-                    let n = d.parse().ok().filter(|s| (4..=400).contains(s)).unwrap_or(base);
+                    let n = tag_size(rest).unwrap_or(base);
                     drop = (cur - n).max(0);
                     step += (n - cur).max(0);
                     cur = n;
@@ -663,6 +647,37 @@ pub fn layout(font: &Font, text: &[u8], size: f32, width: i32, height: i32, gap:
     };
     flow.bottom = y + step;
     flow
+}
+/// `at` is the first character's place, `look` the color and the edge.
+fn place_ruby(
+    font: &Font,
+    ruby: &[u8],
+    (mut x, y): (i32, i32),
+    size: i32,
+    (color, edge): (Option<u32>, Option<u32>),
+    glyphs: &mut Vec<Placed>,
+) {
+    for code in codes(ruby) {
+        glyphs.push(Placed {
+            code,
+            x: x as f32,
+            y: y as f32,
+            size: size as f32,
+            color,
+            edge,
+            ruby: true,
+        });
+        x += font.step(code, size);
+    }
+}
+/// The number in `<s N>`, if it makes sense.
+fn tag_size(rest: &[u8]) -> Option<i32> {
+    let digits: String = rest
+        .iter()
+        .filter(|c| c.is_ascii_digit())
+        .map(|&c| c as char)
+        .collect();
+    digits.parse().ok().filter(|size| (4..=400).contains(size))
 }
 /// Width of the text behind `<center>`.
 fn measure(text: &[u8], width: i32, size: i32) -> i32 {

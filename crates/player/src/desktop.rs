@@ -38,8 +38,8 @@ pub(super) fn error(m: &str) {
     message(m, true)
 }
 
-pub(super) fn message(m: &str, bad: bool) {
-    eprintln!("{m}");
+pub(super) fn message(text: &str, bad: bool) {
+    eprintln!("{text}");
     if cfg!(debug_assertions) {
         return;
     }
@@ -50,6 +50,6 @@ pub(super) fn message(m: &str, bad: bool) {
             rfd::MessageLevel::Info
         })
         .set_title("softpal-rs")
-        .set_description(m)
+        .set_description(text)
         .show();
 }

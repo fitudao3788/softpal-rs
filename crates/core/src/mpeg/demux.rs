@@ -137,11 +137,11 @@ impl<R: Read + Seek> Demux<R> {
         }
     }
     /// Appends the next piece of the stream; false at the end.
-    pub fn read_into(&mut self, v: &mut Vec<u8>) -> bool {
+    pub fn read_into(&mut self, out: &mut Vec<u8>) -> bool {
         if self.left == 0 && self.packet().is_none() {
             return false;
         }
         let n = std::mem::take(&mut self.left);
-        matches!(self.reader.by_ref().take(n).read_to_end(v), Ok(k) if k > 0)
+        matches!(self.reader.by_ref().take(n).read_to_end(out), Ok(k) if k > 0)
     }
 }

@@ -81,16 +81,16 @@ fn unfilter(data: &[u8], w: usize, h: usize, channels: usize) -> Option<Vec<u8>>
     if stride == 0 {
         return Some(out);
     }
-    for (y, &c) in ctl.iter().enumerate() {
+    for (y, &method) in ctl.iter().enumerate() {
         let (prev, cur) = out.split_at_mut(y * stride);
         let cur = &mut cur[..stride];
-        if c & 1 != 0 {
+        if method & 1 != 0 {
             for i in channels..stride {
                 cur[i] = cur[i - channels].wrapping_sub(cur[i]);
             }
         } else {
             let up = prev.get(prev.len().checked_sub(stride)?..)?;
-            if c & 2 != 0 {
+            if method & 2 != 0 {
                 for (d, u) in cur.iter_mut().zip(up) {
                     *d = u.wrapping_sub(*d);
                 }
@@ -120,7 +120,7 @@ fn to_bgra(raw: Vec<u8>, px: usize) -> Vec<u8> {
 /// brightness of every pixel. The factors and the rounding are those of the original.
 fn from_planes(data: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
     let n = w * h;
-    if w % 2 != 0 || h % 2 != 0 {
+    if !w.is_multiple_of(2) || !h.is_multiple_of(2) {
         return None;
     }
     let (blue, rest) = data.split_at_checked(n / 4)?;
@@ -147,7 +147,7 @@ fn from_planes(data: &[u8], w: usize, h: usize) -> Option<Vec<u8>> {
             let add = [226 * u, -43 * u - 89 * v, 179 * v];
             for i in 0..2 {
                 for c in 0..3 {
-                    d[i * 4 + c] = (((l[i] as i32) << 7) + add[c] >> 7).clamp(0, 255) as u8
+                    d[i * 4 + c] = ((((l[i] as i32) << 7) + add[c]) >> 7).clamp(0, 255) as u8
                 }
                 d[i * 4 + 3] = 255;
             }
@@ -233,7 +233,12 @@ fn decode_depth<'a>(
             for (row, text) in raw.chunks_exact(w * pixel_size).enumerate() {
                 let o = ((y + row) * iw + x) * 4;
                 let d = &mut img.bgra[o..o + w * 4];
-                for (d, s) in d.chunks_exact_mut(4).zip(text.chunks_exact(pixel_size)) {
+                for (d, s) in d
+                    .as_chunks_mut::<4>()
+                    .0
+                    .iter_mut()
+                    .zip(text.chunks_exact(pixel_size))
+                {
                     d.iter_mut().zip(s).for_each(|(d, s)| *d ^= s);
                 }
             }

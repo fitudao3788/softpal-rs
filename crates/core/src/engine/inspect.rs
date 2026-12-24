@@ -14,8 +14,8 @@ pub const PAGES: &[&str] = &[
     "出力",
 ];
 
-fn memory(v: impl Iterator<Item = (usize, i32)>) -> Vec<String> {
-    let v: Vec<String> = v
+fn memory(values: impl Iterator<Item = (usize, i32)>) -> Vec<String> {
+    let v: Vec<String> = values
         .filter(|m| m.1 != 0)
         .map(|(i, v)| format!("{i:>5} = {v}"))
         .collect();

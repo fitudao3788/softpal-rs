@@ -109,7 +109,7 @@ fn triangle(
             if (0..3).any(|i| e[i] < own[i]) {
                 continue;
             }
-            let c = one.unwrap_or_else(|| {
+            let color = one.unwrap_or_else(|| {
                 let k = e.map(|e| e as f32 / size as f32);
                 let mix = |f: &dyn Fn(&Vertex) -> f32| (0..3).map(|i| f(&v[i]) * k[i]).sum::<f32>();
                 tint(
@@ -117,8 +117,8 @@ fn triangle(
                     sample(tex, Pos2::new(mix(&|v| v.uv.x), mix(&|v| v.uv.y))),
                 )
             });
-            if c != Color32::TRANSPARENT {
-                put(x, y, c)
+            if color != Color32::TRANSPARENT {
+                put(x, y, color)
             }
         }
     }

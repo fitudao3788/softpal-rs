@@ -253,23 +253,23 @@ impl Slice<'_> {
             self.store(z, level, neg, matrix[z], intra);
             position += 1;
         }
-        let s = if i < 4 {
+        let stride = if i < 4 {
             self.out.stride
         } else {
             self.out.stride / 2
         };
         let (col, row) = (n % self.cols, n / self.cols);
         let at = if i < 4 {
-            (row * 16 + (i >> 1) * 8) * s + col * 16 + (i & 1) * 8
+            (row * 16 + (i >> 1) * 8) * stride + col * 16 + (i & 1) * 8
         } else {
-            row * 8 * s + col * 8
+            row * 8 * stride + col * 8
         };
         let plane = &mut self.out.planes[i.saturating_sub(3)];
         if self.block[1..] == [0; 63] {
             // A flat block, the most common case.
             let v = (self.block[0] + 4) >> 3;
             for r in 0..8 {
-                for p in &mut plane[at + r * s..][..8] {
+                for p in &mut plane[at + r * stride..][..8] {
                     *p = (if intra { v } else { *p as i32 + v }).clamp(0, 255) as u8
                 }
             }
@@ -277,7 +277,7 @@ impl Slice<'_> {
         }
         idct(&mut self.block);
         for (r, line) in self.block.as_chunks::<8>().0.iter().enumerate() {
-            let d: &mut [u8; 8] = (&mut plane[at + r * s..][..8]).try_into().unwrap();
+            let d: &mut [u8; 8] = (&mut plane[at + r * stride..][..8]).try_into().unwrap();
             if intra {
                 for i in 0..8 {
                     d[i] = line[i].clamp(0, 255) as u8
@@ -292,13 +292,17 @@ impl Slice<'_> {
     }
     #[inline]
     pub(super) fn store(&mut self, z: usize, level: i32, neg: bool, m: u8, intra: bool) {
-        let v = if intra {
+        let value = if intra {
             (level * self.quantizer * m as i32) >> 3
         } else {
             ((2 * level + 1) * self.quantizer * m as i32) >> 4
         };
         // Even values are moved towards zero.
-        let v = if v == 0 { 0 } else { ((v - 1) | 1).min(2047) };
+        let v = if value == 0 {
+            0
+        } else {
+            ((value - 1) | 1).min(2047)
+        };
         self.block[z] = if neg { -v } else { v };
     }
     pub(super) fn decode(&mut self, d: &[u8], row: usize) -> Option<()> {

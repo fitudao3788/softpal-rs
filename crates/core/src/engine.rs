@@ -286,47 +286,80 @@ pub fn force_size(w: u32, h: u32) {
     let _ = FORCED.set(Some((w, h)));
 }
 
+/// Section and key, and the value.
+type Ini = HashMap<(String, String), String>;
+
+fn setting(ini: &Ini, section: &str, key: &str, default: i32) -> i32 {
+    ini.get(&(section.to_string(), key.to_string()))
+        .map_or(default, |v| number(v.as_bytes()))
+}
+
+fn choose_size(ini: &Ini) {
+    let size = |a: &str, b: &str| {
+        Some((setting(ini, "graphics", a, 0), setting(ini, "graphics", b, 0))).filter(|s| s.0 > 0 && s.1 > 0)
+    };
+    if let Some((w, h)) =
+        size("def_bk_width", "def_bk_height").or_else(|| size("def_cg_width", "def_cg_height"))
+    {
+        set_size(w as u32, h as u32)
+    }
+    if let Some((w, h)) = forced_size() {
+        set_size(w, h)
+    }
+}
+
+/// Scripts load the fonts themselves, but text may come first. Gives back the font to begin with.
+fn load_fonts(assets: &mut Assets, ini: &Ini) -> i32 {
+    let named = |k: &str, d: &str| {
+        ini.get(&("text".to_string(), k.to_string()))
+            .filter(|v| !v.is_empty())
+            .cloned()
+            .unwrap_or_else(|| d.into())
+    };
+    assets.load_font(&named("add_fontname", "DEFAULT_FONT"));
+    assets.load_symbols(&named("ex_fontname", "FONT_EX"));
+    let font_type = if assets.fonts.has_packed() {
+        setting(ini, "initialize", "def_font_type", crate::font::BUNDLED)
+    } else {
+        0
+    };
+    if (0..4).contains(&font_type) || !assets.fonts.has_packed() {
+        crate::font::warm_up()
+    }
+    font_type
+}
+
+/// Volumes and speeds as long as the player has not changed them.
+fn first_settings(ini: &Ini, mut fresh: SystemFile) -> SystemFile {
+    for (i, key, d) in [
+        (MASTER, "master", 100),
+        (BGM, "bgm", 50),
+        (BGV, "bgv", 30),
+        (VOICE, "voice", 80),
+        (SE, "se", 80),
+        (SE + 1, "se", 80),
+        (SE + 2, "se", 80),
+    ] {
+        fresh.volumes[i] = setting(ini, "initialize", &format!("def_{key}_volume"), d) * 100;
+    }
+    (fresh.config[TEXT_SPEED], fresh.config[AUTO_SPEED]) = (
+        setting(ini, "initialize", "def_text_speed", 50),
+        setting(ini, "initialize", "def_auto_speed", 50),
+    );
+    fresh
+}
+
 impl Engine {
     pub fn new(dir: &Path, save_dir: &Path) -> Result<Self, String> {
         let mut assets = Assets::open(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
         let tables = Tables::load(&assets)?;
         let ini = assets.get("SYSTEM.INI").map(parse_ini).unwrap_or_default();
-        let setting = |s: &str, k: &str, d: i32| {
-            ini.get(&(s.to_string(), k.to_string()))
-                .map_or(d, |v| number(v.as_bytes()))
-        };
-        let size = |a: &str, b: &str| {
-            Some((setting("graphics", a, 0), setting("graphics", b, 0))).filter(|s| s.0 > 0 && s.1 > 0)
-        };
-        if let Some((w, h)) =
-            size("def_bk_width", "def_bk_height").or_else(|| size("def_cg_width", "def_cg_height"))
-        {
-            set_size(w as u32, h as u32)
-        }
-        if let Some((w, h)) = forced_size() {
-            set_size(w, h)
-        }
-        // Scripts load these themselves, but text may come first.
-        let named = |k: &str, d: &str| {
-            ini.get(&("text".to_string(), k.to_string()))
-                .filter(|v| !v.is_empty())
-                .cloned()
-                .unwrap_or_else(|| d.into())
-        };
-        assets.load_font(&named("add_fontname", "DEFAULT_FONT"));
-        assets.load_symbols(&named("ex_fontname", "FONT_EX"));
-        let font_type = if assets.fonts.has_packed() {
-            setting("initialize", "def_font_type", crate::font::BUNDLED)
-        } else {
-            0
-        };
-        if (0..4).contains(&font_type) || !assets.fonts.has_packed() {
-            crate::font::warm_up()
-        }
+        choose_size(&ini);
+        let font_type = load_fonts(&mut assets, &ini);
         let look = (
-            setting("initialize", "font_size", 28),
+            setting(&ini, "initialize", "font_size", 28),
             font_type,
-            setting("initialize", "def_font_effect", 1),
+            setting(&ini, "initialize", "def_font_effect", 1),
         );
         let vm = Vm::new(&tables);
         let nfiles = (tables.files.len() - 16) / 32;
@@ -335,25 +368,7 @@ impl Engine {
         let system = std::fs::read(save_dir.join("system.dat"))
             .ok()
             .and_then(|bytes| SystemFile::parse(&bytes, script, ntexts, nfiles))
-            .unwrap_or_else(|| {
-                let mut fresh = SystemFile::new(script, ntexts, nfiles);
-                for (i, k, d) in [
-                    (MASTER, "master", 100),
-                    (BGM, "bgm", 50),
-                    (BGV, "bgv", 30),
-                    (VOICE, "voice", 80),
-                    (SE, "se", 80),
-                    (SE + 1, "se", 80),
-                    (SE + 2, "se", 80),
-                ] {
-                    fresh.volumes[i] = setting("initialize", &format!("def_{k}_volume"), d) * 100;
-                }
-                (fresh.config[TEXT_SPEED], fresh.config[AUTO_SPEED]) = (
-                    setting("initialize", "def_text_speed", 50),
-                    setting("initialize", "def_auto_speed", 50),
-                );
-                fresh
-            });
+            .unwrap_or_else(|| first_settings(&ini, SystemFile::new(script, ntexts, nfiles)));
         let extra_access = std::fs::read(save_dir.join("access.dat"))
             .map(|b| crate::save::parse_access(&b))
             .unwrap_or_default();
@@ -642,8 +657,8 @@ impl Engine {
             }
             match self.state.vm.step(&self.tables) {
                 Step::Next => {}
-                Step::Syscall(c, f) => {
-                    self.run_command(c, f);
+                Step::Syscall(category, function) => {
+                    self.run_command(category, function);
                     if self.state.block != Block::None || self.yielded || self.quit {
                         return;
                     }

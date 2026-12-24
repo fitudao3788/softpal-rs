@@ -82,14 +82,14 @@ impl Engine {
             // set_filter
             0xc => {
                 let [i, m] = self.args();
-                let m = if (0..13).contains(&m) { m as u8 } else { 0 };
+                let filter = if (0..13).contains(&m) { m as u8 } else { 0 };
                 for (k, s) in self.state.sprites.iter_mut() {
                     // Filters add up until they are taken off.
                     if *k == i || i == -1 && *k < 128 {
-                        if m == 0 {
+                        if filter == 0 {
                             s.filters.clear()
                         } else if s.filters.len() < 16 {
-                            s.filters.push(m)
+                            s.filters.push(filter)
                         }
                     }
                 }

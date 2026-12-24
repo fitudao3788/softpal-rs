@@ -139,7 +139,7 @@ impl Engine {
     /// The lock is the first word of the file; the date shown in the list must not change.
     pub(super) fn set_locked(&self, slot: i32, on: i32) {
         use std::io::Write;
-        let r = std::fs::OpenOptions::new()
+        let written = std::fs::OpenOptions::new()
             .write(true)
             .open(self.save_path(slot))
             .and_then(|mut f| {
@@ -147,7 +147,7 @@ impl Engine {
                 f.write_all(&on.to_le_bytes())?;
                 f.set_modified(t)
             });
-        if let Err(e) = r {
+        if let Err(e) = written {
             eprintln!("cannot lock save {slot}: {e}")
         }
     }
@@ -204,12 +204,12 @@ impl Engine {
 
     // ---- file to state --------------------------------------------------------------------
     pub fn load(&mut self, slot: i32) -> bool {
-        let f = if slot == PREVIOUS {
+        let save = if slot == PREVIOUS {
             self.previous.take()
         } else {
             self.read_save(slot)
         };
-        let Some(f) = f else { return false };
+        let Some(f) = save else { return false };
         self.restore(&f);
         self.previous = None;
         self.checkpoint_at(0);

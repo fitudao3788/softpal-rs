@@ -13,13 +13,13 @@ pub(super) struct Compare {
 
 impl Compare {
     pub(super) fn new(name: Option<&str>) -> Result<Self, String> {
-        let t = Instant::now();
+        let started = Instant::now();
         let gpu = Gpu::new(name, 0)?;
         println!(
             "gpu {} ({:?}) ready after {:.0} ms",
             gpu.name(),
             gpu.info.backend,
-            t.elapsed().as_secs_f64() * 1e3
+            started.elapsed().as_secs_f64() * 1e3
         );
         Ok(Self {
             gpu,
@@ -95,7 +95,7 @@ impl Compare {
             self.worst.len()
         );
         let mut w: Vec<_> = self.worst.iter().collect();
-        w.sort_by(|a, b| b.1.cmp(&a.1));
+        w.sort_by_key(|a| std::cmp::Reverse(a.1));
         for (max, many, t, kinds) in w.iter().take(8) {
             println!("  {t} ms: {many} pixels, up to {max}: {kinds}")
         }

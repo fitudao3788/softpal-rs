@@ -44,14 +44,15 @@ pub fn write_png(path: &Path, px: &[u32]) -> Result<(), String> {
 
 fn write_png_of(path: &Path, px: &[u32], (w, h): (u32, u32)) -> Result<(), String> {
     let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut e = png::Encoder::new(std::io::BufWriter::new(f), w, h);
-    e.set_color(png::ColorType::Rgb);
-    e.set_compression(png::Compression::Fast);
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(f), w, h);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.set_compression(png::Compression::Fast);
     let d: Vec<u8> = px
         .iter()
         .flat_map(|p| [(p >> 16) as u8, (p >> 8) as u8, *p as u8])
         .collect();
-    e.write_header()
+    encoder
+        .write_header()
         .and_then(|mut w| w.write_image_data(&d))
         .map_err(|e| e.to_string())
 }
@@ -261,12 +262,12 @@ fn answer(
         "buttons" => engine.button_list().iter().for_each(|b| println!("{now:>8} {b}")),
         v if v.starts_with("view,") => {
             // The debug view as the player shows it, a page over the picture.
-            let p = v[5..].parse().map_err(|_| "bad view")?;
+            let page = v[5..].parse().map_err(|_| "bad view")?;
             std::fs::create_dir_all(&options.shots).map_err(|e| e.to_string())?;
             let mut view = (*engine.frame()).clone();
-            engine.draw_inspect(&mut view, p, 0);
+            engine.draw_inspect(&mut view, page, 0);
             write_png(
-                &Path::new(&options.shots).join(format!("{now:08}-{p}.png")),
+                &Path::new(&options.shots).join(format!("{now:08}-{page}.png")),
                 &view.pixels(),
             )?;
         }
@@ -306,9 +307,9 @@ pub fn run(game: &str, args: &[String]) -> Result<(), String> {
         }
         // --lazy draws only what is captured: long logic runs do not need pixels.
         if !options.lazy || after.iter().any(|a| a == "shot") {
-            let c = Instant::now();
+            let painting = Instant::now();
             engine.render(&mut frame);
-            draws.push(c.elapsed().as_secs_f64() * 1e3);
+            draws.push(painting.elapsed().as_secs_f64() * 1e3);
             if let Some(compare) = &mut options.gpu {
                 compare.frame(t, &engine.frame(), &frame)?
             }

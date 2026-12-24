@@ -21,13 +21,13 @@ pub(super) fn filter(mut image: Image, kind: u8) -> Image {
             .par_chunks_exact_mut(4)
             .with_min_len(4096)
             .for_each(|p| {
-                let l = (p[0] as u32 + p[1] as u32 * 6 + p[2] as u32 * 3) / 10;
+                let luma = (p[0] as u32 + p[1] as u32 * 6 + p[2] as u32 * 3) / 10;
                 let c = if kind == 2 {
-                    [l; 3]
+                    [luma; 3]
                 } else {
-                    let k = SEPIA.windows(2).position(|w| l <= w[1].0).unwrap_or(7);
+                    let k = SEPIA.windows(2).position(|w| luma <= w[1].0).unwrap_or(7);
                     let ((l0, a), (l1, b)) = (SEPIA[k], SEPIA[k + 1]);
-                    std::array::from_fn(|c| (a[c] * (l1 - l) + b[c] * (l - l0)) / (l1 - l0))
+                    std::array::from_fn(|c| (a[c] * (l1 - luma) + b[c] * (luma - l0)) / (l1 - l0))
                 };
                 (p[0], p[1], p[2]) = (c[2] as u8, c[1] as u8, c[0] as u8);
             }),
@@ -58,8 +58,8 @@ pub(super) fn soften(i: &mut Image) {
         .for_each(|(y, row)| {
             for (x, p) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let at = |x: usize, y: usize, c: usize| src[(y.min(h - 1) * w + x.min(w - 1)) * 4 + c] as u32;
-                for c in 0..3 {
-                    p[c] = ((at(x, y, c) * 4
+                for (c, value) in p[..3].iter_mut().enumerate() {
+                    *value = ((at(x, y, c) * 4
                         + at(x.saturating_sub(1), y, c)
                         + at(x + 1, y, c)
                         + at(x, y.saturating_sub(1), c)
@@ -112,7 +112,7 @@ pub(super) fn box_blur(image: &mut Image, radius: usize) {
         })
         .collect();
     image.bgra.par_chunks_mut(w * 4).enumerate().for_each(|(y, row)| {
-        for (x, p) in row.chunks_exact_mut(4).enumerate() {
+        for (x, p) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let v = cols[x][y];
             if v[3] > 0 {
                 (0..3).for_each(|c| p[c] = (v[c] / v[3]).min(255) as u8)

@@ -92,6 +92,16 @@ impl Batches {
 
 const UNUSED: [f32; 4] = [0.0; 4];
 
+/// Red, green and blue as the shaders take them.
+fn rgb(color: u32, alpha: f32) -> [f32; 4] {
+    [
+        (color >> 16 & 255) as f32,
+        (color >> 8 & 255) as f32,
+        (color & 255) as f32,
+        alpha,
+    ]
+}
+
 impl Gpu {
     pub(super) fn need(&mut self, pipe: Pipe) {
         self.pipes.extend(self.coming.try_iter());
@@ -118,7 +128,6 @@ impl Gpu {
     fn gather(&mut self, frame: &Frame) -> Result<Batches, String> {
         let (w, h) = (width() as f32, height() as f32);
         let all = [0.0, 0.0, w, h];
-        let rgb = |c: u32, a: f32| [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32, a];
         let mut batches = Batches::default();
         for layer in &frame.layers {
             match layer {
@@ -130,41 +139,7 @@ impl Gpu {
                     glyphs,
                     alpha,
                     reveal,
-                } => {
-                    let (b, c) = reveal.map_or((UNUSED, UNUSED), |r| {
-                        (
-                            [r.step as f32, 1.0, 0.0, 0.0],
-                            [r.x as f32, r.y as f32, r.width as f32, r.at as f32],
-                        )
-                    });
-                    for glyph in glyphs {
-                        let &(_, u, v) = self
-                            .atlas
-                            .map
-                            .get(&(Arc::as_ptr(&glyph.mask.0) as usize))
-                            .ok_or("文字がありません")?;
-                        let (x, y, u, v, gw, gh) = (
-                            glyph.x as f32,
-                            glyph.y as f32,
-                            u as f32,
-                            v as f32,
-                            glyph.mask.w as f32,
-                            glyph.mask.h as f32,
-                        );
-                        batches.add(
-                            Pipe::Glyph,
-                            Textures::Atlas,
-                            [
-                                [x, y, x + gw, y + gh],
-                                [u, v, u + gw, v + gh],
-                                [x, y, 0.0, 0.0],
-                                b,
-                                rgb(glyph.color, *alpha as f32),
-                                c,
-                            ],
-                        );
-                    }
-                }
+                } => self.gather_text(&mut batches, glyphs, *alpha, reveal.as_ref())?,
                 Layer::Box(r, c) => {
                     if r[2] > r[0] && r[3] > r[1] {
                         batches.add(
@@ -221,19 +196,19 @@ impl Gpu {
                 Layer::ClosingBox(from, size) => {
                     // Cut from the middle, drawn with the left margin as top margin.
                     let (sw, sh) = (width() as i32, height() as i32);
-                    let bw = (sw as f32 * size) as i32;
-                    let bh = bw * sh / sw;
-                    let (x, y) = ((sw - bw) >> 1, (sh - bh) >> 1);
-                    let bh = bh.min(sh - x);
+                    let box_w = (sw as f32 * size) as i32;
+                    let box_h = box_w * sh / sw;
+                    let (x, y) = ((sw - box_w) >> 1, (sh - box_h) >> 1);
+                    let cut_h = box_h.min(sh - x);
                     let k = self.pixels(from)?;
                     let r = |v: [i32; 4]| v.map(|v| v as f32);
-                    if bw > 0 && bh > 0 {
+                    if box_w > 0 && cut_h > 0 {
                         batches.add(
                             Pipe::Straight(0),
                             Textures::Held(k),
                             [
-                                r([x, x, x + bw, x + bh]),
-                                r([x, y, x + bw, y + bh]),
+                                r([x, x, x + box_w, x + cut_h]),
+                                r([x, y, x + box_w, y + cut_h]),
                                 r([x, x, 0, 0]),
                                 [0.0, 0.0, 0.0, 1.0],
                                 [255.0; 4],
@@ -277,10 +252,53 @@ impl Gpu {
         Ok(batches)
     }
 
+    fn gather_text(
+        &self,
+        batches: &mut Batches,
+        glyphs: &[Glyph],
+        alpha: u32,
+        reveal: Option<&Reveal>,
+    ) -> Result<(), String> {
+        let (b, c) = reveal.map_or((UNUSED, UNUSED), |r| {
+            (
+                [r.step as f32, 1.0, 0.0, 0.0],
+                [r.x as f32, r.y as f32, r.width as f32, r.at as f32],
+            )
+        });
+        for glyph in glyphs {
+            let &(_, u, v) = self
+                .atlas
+                .map
+                .get(&(Arc::as_ptr(&glyph.mask.0) as usize))
+                .ok_or("文字がありません")?;
+            let (x, y, u, v, gw, gh) = (
+                glyph.x as f32,
+                glyph.y as f32,
+                u as f32,
+                v as f32,
+                glyph.mask.w as f32,
+                glyph.mask.h as f32,
+            );
+            batches.add(
+                Pipe::Glyph,
+                Textures::Atlas,
+                [
+                    [x, y, x + gw, y + gh],
+                    [u, v, u + gw, v + gh],
+                    [x, y, 0.0, 0.0],
+                    b,
+                    rgb(glyph.color, alpha as f32),
+                    c,
+                ],
+            );
+        }
+        Ok(())
+    }
+
     fn paint(&mut self, batches: Batches) -> Result<CommandEncoder, String> {
         let Batches { quads, runs } = batches;
-        for r in &runs {
-            self.need(r.0)
+        for run in &runs {
+            self.need(run.0)
         }
         let bytes: Vec<u8> = quads
             .iter()
@@ -366,18 +384,19 @@ impl Gpu {
         };
         if self.direct {
             // Buffers come back once the card has read them; those that became too small are dropped.
-            let b = self
+            let buffer = self
                 .writable
                 .1
                 .try_iter()
                 .find(|b| b.size() >= size)
                 .unwrap_or_else(|| make(BufferUsages::MAP_WRITE, true));
-            b.slice(..size)
+            buffer
+                .slice(..size)
                 .get_mapped_range_mut()
                 .map_err(|e| e.to_string())?
                 .copy_from_slice(bytes);
-            b.unmap();
-            self.insts = Some(b);
+            buffer.unmap();
+            self.insts = Some(buffer);
         } else {
             if self.insts.as_ref().is_none_or(|b| b.size() < size) {
                 self.insts = Some(make(BufferUsages::COPY_DST, false))

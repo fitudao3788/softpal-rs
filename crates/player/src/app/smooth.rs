@@ -4,21 +4,21 @@ use super::*;
 impl App {
     /// Shows the picture if it changed, with the debug view and messages on top.
     pub(super) fn show(&mut self) {
-        let mut f = self.engine.frame();
+        let mut shown = self.engine.frame();
         let dark = matches!(self.ui.panel(), Some(Panel::Quit | Panel::Message(..)));
         if dark || self.debug.page.is_some() {
-            let mut frame = (*f).clone();
+            let mut frame = (*shown).clone();
             if let Some(p) = self.debug.page {
                 self.debug.lines = self.engine.draw_inspect(&mut frame, p, self.debug.top)
             }
             if dark {
                 frame.layers.push(Layer::Dim(1))
             }
-            f = Arc::new(frame);
+            shown = Arc::new(frame);
         }
         let fast = self.rate().is_some();
         match &self.shown {
-            Some(s) if Arc::ptr_eq(s, &f) || **s == *f => {
+            Some(s) if Arc::ptr_eq(s, &shown) || **s == *shown => {
                 self.motion = Motion::default();
                 self.dirty |= self.tween.take().is_some();
             }
@@ -26,8 +26,8 @@ impl App {
                 self.tween = old
                     .as_ref()
                     .filter(|_| fast)
-                    .and_then(|o| self.motion.between(o, &f));
-                (self.shown, self.dirty) = (Some(f), true);
+                    .and_then(|o| self.motion.between(o, &shown));
+                (self.shown, self.dirty) = (Some(shown), true);
                 if self.tween.is_some() {
                     // It starts in a moment, and the picture itself follows at the end.
                     (self.dirty, self.paint) = (false, self.step.0);

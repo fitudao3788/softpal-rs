@@ -65,10 +65,12 @@ impl Engine {
         }
         let n = self.name(id);
         // The table is sorted, but contains case variants: a linear probe on bytes is still < 0.1 ms.
-        let b = n.as_bytes();
+        let bytes = n.as_bytes();
         self.tables.files[16..]
-            .chunks_exact(32)
-            .position(|e| until_nul(e).eq_ignore_ascii_case(b))
+            .as_chunks::<32>()
+            .0
+            .iter()
+            .position(|e| until_nul(e).eq_ignore_ascii_case(bytes))
     }
 
     pub(super) fn mark(&mut self, id: i32) {

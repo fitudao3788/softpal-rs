@@ -312,14 +312,14 @@ impl Engine {
         self.text(id)
     }
 
-    pub(super) fn show_text(&mut self, v: bool) {
-        self.state.text.visible = v;
+    pub(super) fn show_text(&mut self, visible: bool) {
+        self.state.text.visible = visible;
         let g = self.state.text.btn_group;
         for (k, sprite) in self.state.sprites.iter_mut() {
             if *k == BASE_SLOT
                 || g.is_some_and(|g| (BTN_SLOT + g * 128..BTN_SLOT + (g + 1) * 128).contains(k))
             {
-                sprite.visible = v
+                sprite.visible = visible
             }
         }
         self.state.queue.retain(|q| q.0 != BASE_SLOT);

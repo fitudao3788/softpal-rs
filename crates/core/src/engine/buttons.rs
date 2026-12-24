@@ -28,16 +28,16 @@ impl Engine {
     }
 
     /// The button of a group under the pointer. A disabled one covers those behind it.
-    pub(super) fn pointed(&self, g: usize) -> Option<i32> {
+    pub(super) fn pointed(&self, group: usize) -> Option<i32> {
         let (mx, my) = self.input.mouse;
         if mx < 0 || my < 0 {
             return None;
         }
-        let hits = self.state.groups[g].buttons.iter().filter(|(i, _)| {
-            self.button_visible(g, **i)
+        let hits = self.state.groups[group].buttons.iter().filter(|(i, _)| {
+            self.button_visible(group, **i)
                 .is_some_and(|r| mx >= r[0] && my >= r[1] && mx < r[2] && my < r[3])
         });
-        hits.min_by_key(|(i, _)| self.state.sprites[&(BTN_SLOT + g as i32 * 128 + **i)].z)
+        hits.min_by_key(|(i, _)| self.state.sprites[&(BTN_SLOT + group as i32 * 128 + **i)].z)
             .filter(|(_, b)| b.enabled)
             .map(|(i, _)| *i)
     }
@@ -48,13 +48,13 @@ impl Engine {
         let (mut handlers, mut busy) = (vec![], false);
         for number in 0..self.state.groups.len() {
             let now = self.state.now;
-            let gr = &self.state.groups[number];
+            let current = &self.state.groups[number];
             // A locked group does not notice the cursor leaving either.
-            if !gr.active || gr.lock_until.is_some_and(|t| now < t) {
+            if !current.active || current.lock_until.is_some_and(|t| now < t) {
                 continue;
             }
             let mut done = None;
-            if let Some((i, sound)) = gr.down {
+            if let Some((i, sound)) = current.down {
                 // A pressed button acts when its sound has ended.
                 match sound {
                     None => self.press(number, i),
@@ -146,9 +146,9 @@ impl Engine {
         self.stop(Bus::Se, ch, 0);
         self.play(Bus::Se, ch, &self.name(se), Playing::default(), 0);
         let end = self.state.sounds.get(&(Bus::Se, ch)).map_or(0, |p| p.until);
-        let gr = &mut self.state.groups[g];
-        gr.down = Some((i, Some(end)));
-        if let Some(b) = gr.buttons.get_mut(&i).filter(|b| b.enabled) {
+        let current = &mut self.state.groups[g];
+        current.down = Some((i, Some(end)));
+        if let Some(b) = current.buttons.get_mut(&i).filter(|b| b.enabled) {
             b.look = 2
         }
     }

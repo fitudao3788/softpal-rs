@@ -82,15 +82,15 @@ fn png_out(dir: &Path, name: &str, out: &Path) -> R {
     let a = Assets::open(dir)?;
     let (_, d) = a.find(name, &["PGD", "TGA", "BMP"]).ok_or("not found")?;
     let image = pgd::decode_any(d, &|b| a.get(b))?;
-    let mut e = png::Encoder::new(
+    let mut encoder = png::Encoder::new(
         std::io::BufWriter::new(std::fs::File::create(out)?),
         image.width,
         image.height,
     );
-    e.set_color(png::ColorType::Rgba);
+    encoder.set_color(png::ColorType::Rgba);
     let mut rgba = image.bgra;
-    rgba.chunks_exact_mut(4).for_each(|c| c.swap(0, 2));
-    e.write_header()?.write_image_data(&rgba)?;
+    rgba.as_chunks_mut::<4>().0.iter_mut().for_each(|c| c.swap(0, 2));
+    encoder.write_header()?.write_image_data(&rgba)?;
     Ok(())
 }
 
@@ -117,12 +117,12 @@ fn movie(path: &Path, out: Option<&String>) -> Result<(), Box<dyn std::error::Er
             }
         }
     }
-    let s = t.elapsed().as_secs_f64();
+    let seconds = t.elapsed().as_secs_f64();
     println!(
-        "{:?} {} fps: {n} pictures in {s:.2} s ({:.0}/s), {} bytes of audio",
+        "{:?} {} fps: {n} pictures in {seconds:.2} s ({:.0}/s), {} bytes of audio",
         video.size,
         video.rate as f64 / 1000.0,
-        n as f64 / s,
+        n as f64 / seconds,
         input.audio()?.len()
     );
     Ok(())

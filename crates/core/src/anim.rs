@@ -16,15 +16,22 @@ pub struct Offset {
     pub rough: bool,
 }
 impl Offset {
-    pub fn add(&mut self, offset: &Offset, k: f32) {
-        self.x += offset.x * k;
-        self.y += offset.y * k;
-        self.scale += offset.scale * k;
-        self.alpha += offset.alpha * k;
-        self.rot += offset.rot * k;
+    fn line(x: i32, y: i32) -> Self {
+        Self {
+            x: x as f32,
+            y: y as f32,
+            ..Default::default()
+        }
+    }
+    pub fn add(&mut self, offset: &Offset, share: f32) {
+        self.x += offset.x * share;
+        self.y += offset.y * share;
+        self.scale += offset.scale * share;
+        self.alpha += offset.alpha * share;
+        self.rot += offset.rot * share;
         self.rough |= offset.rough;
         for (a, b) in self.color.iter_mut().zip(offset.color) {
-            *a += b * k
+            *a += b * share
         }
     }
 }
@@ -167,152 +174,158 @@ impl Anim {
             }
             let op = *self.code.get(running.pc)?;
             running.pc += 1;
-            let start = running.wait_until;
-            let mut arg = || {
-                let v = self
-                    .code
-                    .get(running.pc..running.pc + 4)
-                    .map_or(0, |b| i32::from_le_bytes(b.try_into().unwrap()));
-                running.pc += 4;
-                v
-            };
-            let line = |x: i32, y: i32| Offset {
-                x: x as f32,
-                y: y as f32,
-                ..Default::default()
-            };
-            let (offset, ease) = match op {
-                0x13 | 0xfc | 0xfd => continue,
-                0xfe | 0x01 => {
-                    let v = arg();
-                    // Negative waits hold the current pose until the sprite is replaced.
-                    if v < 0 {
-                        return None;
-                    }
-                    running.wait_until += v as u64;
-                    continue;
-                }
-                0x00 | 0x0e | 0x0f | 0x12 => {
-                    let d = line(arg(), arg());
-                    arg();
-                    (
-                        d,
-                        [0, 1, 2, 3][match op {
-                            0 => 0,
-                            0xe => 1,
-                            0xf => 2,
-                            _ => 3,
-                        }],
-                    )
-                }
-                0x02 => (
-                    Offset {
-                        scale: arg() as f32 / 100.0,
-                        ..Default::default()
-                    },
-                    0,
-                ),
-                0x03 => (
-                    Offset {
-                        alpha: arg() as f32,
-                        ..Default::default()
-                    },
-                    0,
-                ),
-                0x04 => {
-                    arg();
-                    arg();
-                    (
-                        Offset {
-                            rot: arg() as f32,
-                            ..Default::default()
-                        },
-                        0,
-                    )
-                }
-                0x07 => {
-                    let d = line(arg(), arg());
-                    arg();
-                    self.done.add(&d, 1.0);
-                    continue;
-                }
-                0x08 => {
-                    let (a, b) = (arg(), arg());
-                    self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
-                    running.wait_until +=
-                        (a.max(0) as u64) + (self.rng >> 8) as u64 % (b.saturating_sub(a)).max(1) as u64;
-                    continue;
-                }
-                0x0a => {
-                    let l = arg();
-                    running.pc = self.label(l);
-                    self.settle(now);
-                    continue;
-                }
-                0x0b => {
-                    let (i, l) = (arg(), arg());
-                    if (0..8).contains(&i) {
-                        self.tracks[i as usize + 1] = Some(Track {
-                            pc: self.label(l),
-                            wait_until: start,
-                        })
-                    }
-                    continue;
-                }
-                0x0c => {
-                    self.done.cell = Some((arg(), arg()));
-                    self.done.rect = None;
-                    continue;
-                }
-                0x0d => {
-                    let (x, y, w, h) = (arg(), arg(), arg(), arg());
-                    self.done.rect = Some([x, y, x.saturating_add(w), y.saturating_add(h)]);
-                    continue;
-                }
-                0x11 => {
-                    let k = flags(arg());
-                    let d = line(arg().wrapping_sub(at.0), arg().wrapping_sub(at.1));
-                    arg();
-                    (d, k)
-                }
-                0x14 => {
-                    // One pixel per interval, and nothing else until the end is reached.
-                    let (x, y, ms) = (arg(), arg(), arg());
-                    let dur = ((x as f32).hypot(y as f32) * ms.max(0) as f32) as u32;
-                    self.tweens.push(Tween {
-                        path: Path::Line(line(x, y)),
-                        start,
-                        dur,
-                        ease: 0,
-                    });
-                    running.wait_until += dur as u64;
-                    continue;
-                }
-                0x15 | 0x16 => {
-                    let orbit = Orbit {
-                        at: std::array::from_fn(|_| arg()),
-                        delta: std::array::from_fn(|_| arg()),
-                    };
-                    let dur = arg().max(1) as u32;
-                    self.tweens.push(Tween {
-                        path: Path::Orbit(orbit, op == 0x15),
-                        start,
-                        dur,
-                        ease: 0,
-                    });
-                    continue;
-                }
-                _ => return None, // 0xFF, and codes the original does not know either
-            };
-            let dur = arg().max(0) as u32;
-            self.tweens.push(Tween {
-                path: Path::Line(offset),
-                start,
-                dur,
-                ease,
-            });
+            if let Some((offset, ease)) = self.movement(op, &mut running, at) {
+                let dur = self.number(&mut running).max(0) as u32;
+                self.tweens.push(Tween {
+                    path: Path::Line(offset),
+                    start: running.wait_until,
+                    dur,
+                    ease,
+                });
+            } else {
+                self.control(op, &mut running, now)?
+            }
         }
         Some(running)
+    }
+    /// The next argument.
+    fn number(&self, running: &mut Track) -> i32 {
+        let bytes = self.code.get(running.pc..running.pc + 4);
+        running.pc += 4;
+        bytes.map_or(0, |b| i32::from_le_bytes(b.try_into().unwrap()))
+    }
+    /// Where a plain movement leads, and its easing.
+    fn movement(&self, op: u8, running: &mut Track, at: (i32, i32)) -> Option<(Offset, u8)> {
+        Some(match op {
+            0x00 | 0x0e | 0x0f | 0x12 => {
+                let d = Offset::line(self.number(running), self.number(running));
+                self.number(running);
+                (
+                    d,
+                    [0, 1, 2, 3][match op {
+                        0 => 0,
+                        0xe => 1,
+                        0xf => 2,
+                        _ => 3,
+                    }],
+                )
+            }
+            0x02 => (
+                Offset {
+                    scale: self.number(running) as f32 / 100.0,
+                    ..Default::default()
+                },
+                0,
+            ),
+            0x03 => (
+                Offset {
+                    alpha: self.number(running) as f32,
+                    ..Default::default()
+                },
+                0,
+            ),
+            0x04 => {
+                self.number(running);
+                self.number(running);
+                (
+                    Offset {
+                        rot: self.number(running) as f32,
+                        ..Default::default()
+                    },
+                    0,
+                )
+            }
+            0x11 => {
+                let easing = flags(self.number(running));
+                let d = Offset::line(
+                    self.number(running).wrapping_sub(at.0),
+                    self.number(running).wrapping_sub(at.1),
+                );
+                self.number(running);
+                (d, easing)
+            }
+            _ => return None,
+        })
+    }
+    /// Everything else. `None` ends the track.
+    fn control(&mut self, op: u8, running: &mut Track, now: u64) -> Option<()> {
+        let start = running.wait_until;
+        match op {
+            0x13 | 0xfc | 0xfd => {}
+            0xfe | 0x01 => {
+                let wait = self.number(running);
+                // Negative waits hold the current pose until the sprite is replaced.
+                if wait < 0 {
+                    return None;
+                }
+                running.wait_until += wait as u64;
+            }
+            0x07 => {
+                let d = Offset::line(self.number(running), self.number(running));
+                self.number(running);
+                self.done.add(&d, 1.0);
+            }
+            0x08 => {
+                let (a, b) = (self.number(running), self.number(running));
+                self.rng = self.rng.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                running.wait_until +=
+                    (a.max(0) as u64) + (self.rng >> 8) as u64 % (b.saturating_sub(a)).max(1) as u64;
+            }
+            0x0a => {
+                let l = self.number(running);
+                running.pc = self.label(l);
+                self.settle(now);
+            }
+            0x0b => {
+                let (i, l) = (self.number(running), self.number(running));
+                if (0..8).contains(&i) {
+                    self.tracks[i as usize + 1] = Some(Track {
+                        pc: self.label(l),
+                        wait_until: start,
+                    })
+                }
+            }
+            0x0c => {
+                self.done.cell = Some((self.number(running), self.number(running)));
+                self.done.rect = None;
+            }
+            0x0d => {
+                let (x, y, w, h) = (
+                    self.number(running),
+                    self.number(running),
+                    self.number(running),
+                    self.number(running),
+                );
+                self.done.rect = Some([x, y, x.saturating_add(w), y.saturating_add(h)]);
+            }
+            0x14 => {
+                // One pixel per interval, and nothing else until the end is reached.
+                let (x, y, ms) = (self.number(running), self.number(running), self.number(running));
+                let dur = ((x as f32).hypot(y as f32) * ms.max(0) as f32) as u32;
+                self.tweens.push(Tween {
+                    path: Path::Line(Offset::line(x, y)),
+                    start,
+                    dur,
+                    ease: 0,
+                });
+                running.wait_until += dur as u64;
+            }
+            0x15 | 0x16 => {
+                let orbit = Orbit {
+                    at: std::array::from_fn(|_| self.number(running)),
+                    delta: std::array::from_fn(|_| self.number(running)),
+                };
+                let dur = self.number(running).max(1) as u32;
+                self.tweens.push(Tween {
+                    path: Path::Orbit(orbit, op == 0x15),
+                    start,
+                    dur,
+                    ease: 0,
+                });
+            }
+            _ => return None, // 0xFF, and codes the original does not know either
+        }
+        Some(())
     }
     fn settle(&mut self, now: u64) {
         let Self { tweens, done, .. } = self;

@@ -70,15 +70,16 @@ pub struct Ui {
 impl Ui {
     pub fn new() -> Self {
         let ctx = Context::default();
-        let mut f = FontDefinitions::empty();
-        f.font_data
+        let mut fonts = FontDefinitions::empty();
+        fonts
+            .font_data
             .insert("jp".into(), Arc::new(FontData::from_static(FONT)));
-        for k in [FontFamily::Proportional, FontFamily::Monospace] {
-            f.families.insert(k, vec!["jp".into()]);
+        for family in [FontFamily::Proportional, FontFamily::Monospace] {
+            fonts.families.insert(family, vec!["jp".into()]);
         }
-        ctx.set_fonts(f);
+        ctx.set_fonts(fonts);
         ctx.set_theme(egui::Theme::Dark);
-        ctx.style_mut_of(egui::Theme::Dark, |s| {
+        ctx.style_mut_of(egui::Theme::Dark, |style| {
             for (k, size) in [
                 (TextStyle::Small, 12.0),
                 (TextStyle::Body, 15.0),
@@ -86,14 +87,14 @@ impl Ui {
                 (TextStyle::Monospace, 14.0),
                 (TextStyle::Heading, 17.0),
             ] {
-                s.text_styles.insert(k, FontId::proportional(size));
+                style.text_styles.insert(k, FontId::proportional(size));
             }
-            s.spacing.button_padding = egui::vec2(12.0, 5.0);
-            s.spacing.item_spacing = egui::vec2(10.0, 9.0);
-            s.spacing.interact_size.y = 28.0;
-            s.spacing.window_margin = egui::Margin::symmetric(18, 14);
-            s.visuals.override_text_color = Some(Color32::from_gray(235));
-            s.interaction.selectable_labels = false;
+            style.spacing.button_padding = egui::vec2(12.0, 5.0);
+            style.spacing.item_spacing = egui::vec2(10.0, 9.0);
+            style.spacing.interact_size.y = 28.0;
+            style.spacing.window_margin = egui::Margin::symmetric(18, 14);
+            style.visuals.override_text_color = Some(Color32::from_gray(235));
+            style.interaction.selectable_labels = false;
         });
         Self {
             ctx,
@@ -187,10 +188,10 @@ impl Ui {
         };
         let centre = self.centre > 0;
         // It grows with the picture, whatever size the game itself has, and the settings (425 x 440) always fit.
-        let k = w.scale_factor() as f32;
-        let zoom = (scale::fit(size.0, size.1).3 as f32 / 720.0).clamp(0.6 * k, 3.0 * k);
+        let factor = w.scale_factor() as f32;
+        let zoom = (scale::fit(size.0, size.1).3 as f32 / 720.0).clamp(0.6 * factor, 3.0 * factor);
         self.ctx
-            .set_zoom_factor(zoom.min(size.0 as f32 / 440.0).min(size.1 as f32 / 460.0) / k);
+            .set_zoom_factor(zoom.min(size.0 as f32 / 440.0).min(size.1 as f32 / 460.0) / factor);
         let mut input = state.take_egui_input(w);
         if self.fresh
             && let Some((x, y)) = self.pointer
@@ -327,11 +328,6 @@ fn message(ctx: &Context, text: &str, last: bool, acts: &mut Vec<Act>) {
     }
 }
 fn settings(ctx: &Context, set: &Settings, facts: &Facts, centre: bool, acts: &mut Vec<Act>) {
-    let hint = |ui: &mut egui::Ui, t: &str| {
-        ui.label("");
-        ui.label(RichText::new(t).small().color(Color32::from_gray(165)));
-        ui.end_row()
-    };
     let list = egui::Popup::is_any_open(ctx);
     let mut w = window("設定").pivot(Align2::CENTER_CENTER);
     if centre {
@@ -345,112 +341,12 @@ fn settings(ctx: &Context, set: &Settings, facts: &Facts, centre: bool, acts: &m
                     .num_columns(2)
                     .spacing([22.0, 9.0])
                     .show(ui, |ui| {
-                        ui.label("描画エンジン");
-                        let mut choice = set.choice.clone();
-                        let name = |c: &Choice| match c {
-                            Choice::Auto => "自動".to_string(),
-                            Choice::Cpu => "CPU".into(),
-                            Choice::Card(n) => n.clone(),
-                        };
-                        ComboBox::from_id_salt("painter")
-                            .width(260.0)
-                            .selected_text(name(&choice))
-                            .show_ui(ui, |ui| {
-                                for c in [Choice::Auto]
-                                    .into_iter()
-                                    .chain(facts.cards.iter().cloned().map(Choice::Card))
-                                    .chain([Choice::Cpu])
-                                {
-                                    let n = name(&c);
-                                    ui.selectable_value(&mut choice, c, n);
-                                }
-                            });
-                        if choice != set.choice {
-                            acts.push(Act::Painter(choice))
-                        }
-                        ui.end_row();
-                        hint(ui, &format!("現在: {}", facts.painter));
-
-                        ui.label("拡大方式");
-                        let mut scaler = if facts.on_card {
-                            set.scaler
-                        } else {
-                            Scaler::Bilinear
-                        };
-                        let name = |s| {
-                            if s == Scaler::Fsr {
-                                "FSR"
-                            } else {
-                                "バイリニア"
-                            }
-                        };
-                        ui.add_enabled_ui(facts.on_card, |ui| {
-                            ComboBox::from_id_salt("scaler")
-                                .width(260.0)
-                                .selected_text(name(scaler))
-                                .show_ui(ui, |ui| {
-                                    for s in [Scaler::Bilinear, Scaler::Fsr] {
-                                        ui.selectable_value(&mut scaler, s, name(s));
-                                    }
-                                })
-                        });
-                        if facts.on_card && scaler != set.scaler {
-                            acts.push(Act::Scaler(scaler))
-                        }
-                        ui.end_row();
-
-                        ui.spacing_mut().slider_width = 170.0;
-                        ui.label("シャープネス");
-                        let mut percent = set.sharp * 100.0;
-                        let slider = ui.add_enabled(
-                            facts.on_card && set.scaler == Scaler::Fsr,
-                            egui::Slider::new(&mut percent, 0.0..=100.0)
-                                .step_by(5.0)
-                                .fixed_decimals(0)
-                                .suffix(" %"),
-                        );
-                        if slider.drag_stopped() || slider.changed() {
-                            acts.push(Act::Sharp(percent / 100.0, !slider.dragged()))
-                        }
-                        ui.end_row();
-
-                        // From the original's rate to the screen's. The right end goes along with the screen.
-                        ui.label("フレームレート");
-                        let usable = facts.on_card && Rate::Screen.on(facts.screen).is_some();
-                        let most = if usable { facts.screen } else { 60 };
-                        let mut v = match set.rate {
-                            Rate::Screen => most,
-                            Rate::Most(n) => n.min(most),
-                        };
-                        let r = ui.add_enabled(
-                            usable,
-                            egui::Slider::new(&mut v, 60..=most.max(61)).suffix(" fps"),
-                        );
-                        if r.drag_stopped() || r.changed() {
-                            acts.push(Act::Rate(
-                                if v == most { Rate::Screen } else { Rate::Most(v) },
-                                !r.dragged(),
-                            ))
-                        }
-                        ui.end_row();
-
-                        // Always on where it cannot be turned off, and unknown to the processor.
-                        ui.label("垂直同期");
-                        let mut sync = facts.on_card && (set.sync || !facts.hurries);
-                        if ui
-                            .add_enabled(facts.hurries, egui::Checkbox::without_text(&mut sync))
-                            .changed()
-                        {
-                            acts.push(Act::Sync(sync))
-                        }
-                        ui.end_row();
-
-                        ui.label("全画面");
-                        let mut full = facts.full;
-                        if ui.checkbox(&mut full, "").changed() {
-                            acts.push(Act::Screen)
-                        }
-                        ui.end_row();
+                        choose_painter(ui, set, facts, acts);
+                        choose_scaler(ui, set, facts, acts);
+                        set_sharpness(ui, set, facts, acts);
+                        choose_rate(ui, set, facts, acts);
+                        switch_sync(ui, set, facts, acts);
+                        switch_screen(ui, facts, acts);
                     });
             });
         ui.separator();
@@ -474,6 +370,128 @@ fn settings(ctx: &Context, set: &Settings, facts: &Facts, centre: bool, acts: &m
     if ctx.input(|i| i.key_pressed(Key::Escape)) && !list {
         acts.push(Act::Close)
     }
+}
+fn choose_painter(ui: &mut egui::Ui, set: &Settings, facts: &Facts, acts: &mut Vec<Act>) {
+    ui.label("描画エンジン");
+    let mut choice = set.choice.clone();
+    let name = |c: &Choice| match c {
+        Choice::Auto => "自動".to_string(),
+        Choice::Cpu => "CPU".into(),
+        Choice::Card(n) => n.clone(),
+    };
+    ComboBox::from_id_salt("painter")
+        .width(260.0)
+        .selected_text(name(&choice))
+        .show_ui(ui, |ui| {
+            for c in [Choice::Auto]
+                .into_iter()
+                .chain(facts.cards.iter().cloned().map(Choice::Card))
+                .chain([Choice::Cpu])
+            {
+                let n = name(&c);
+                ui.selectable_value(&mut choice, c, n);
+            }
+        });
+    if choice != set.choice {
+        acts.push(Act::Painter(choice))
+    }
+    ui.end_row();
+    hint(ui, &format!("現在: {}", facts.painter));
+}
+fn choose_scaler(ui: &mut egui::Ui, set: &Settings, facts: &Facts, acts: &mut Vec<Act>) {
+    ui.label("拡大方式");
+    let mut scaler = if facts.on_card {
+        set.scaler
+    } else {
+        Scaler::Bilinear
+    };
+    let name = |s| {
+        if s == Scaler::Fsr {
+            "FSR"
+        } else {
+            "バイリニア"
+        }
+    };
+    ui.add_enabled_ui(facts.on_card, |ui| {
+        ComboBox::from_id_salt("scaler")
+            .width(260.0)
+            .selected_text(name(scaler))
+            .show_ui(ui, |ui| {
+                for s in [Scaler::Bilinear, Scaler::Fsr] {
+                    ui.selectable_value(&mut scaler, s, name(s));
+                }
+            })
+    });
+    if facts.on_card && scaler != set.scaler {
+        acts.push(Act::Scaler(scaler))
+    }
+    ui.end_row();
+}
+fn set_sharpness(ui: &mut egui::Ui, set: &Settings, facts: &Facts, acts: &mut Vec<Act>) {
+    ui.spacing_mut().slider_width = 170.0;
+    ui.label("シャープネス");
+    let mut percent = set.sharp * 100.0;
+    let slider = ui.add_enabled(
+        facts.on_card && set.scaler == Scaler::Fsr,
+        egui::Slider::new(&mut percent, 0.0..=100.0)
+            .step_by(5.0)
+            .fixed_decimals(0)
+            .suffix(" %"),
+    );
+    if slider.drag_stopped() || slider.changed() {
+        acts.push(Act::Sharp(percent / 100.0, !slider.dragged()))
+    }
+    ui.end_row();
+}
+fn choose_rate(ui: &mut egui::Ui, set: &Settings, facts: &Facts, acts: &mut Vec<Act>) {
+    // From the original's rate to the screen's. The right end goes along with the screen.
+    ui.label("フレームレート");
+    let usable = facts.on_card && Rate::Screen.on(facts.screen).is_some();
+    let most = if usable { facts.screen } else { 60 };
+    let mut fps = match set.rate {
+        Rate::Screen => most,
+        Rate::Most(n) => n.min(most),
+    };
+    let slider = ui.add_enabled(
+        usable,
+        egui::Slider::new(&mut fps, 60..=most.max(61)).suffix(" fps"),
+    );
+    if slider.drag_stopped() || slider.changed() {
+        acts.push(Act::Rate(
+            if fps == most {
+                Rate::Screen
+            } else {
+                Rate::Most(fps)
+            },
+            !slider.dragged(),
+        ))
+    }
+    ui.end_row();
+}
+fn switch_sync(ui: &mut egui::Ui, set: &Settings, facts: &Facts, acts: &mut Vec<Act>) {
+    // Always on where it cannot be turned off, and unknown to the processor.
+    ui.label("垂直同期");
+    let mut sync = facts.on_card && (set.sync || !facts.hurries);
+    if ui
+        .add_enabled(facts.hurries, egui::Checkbox::without_text(&mut sync))
+        .changed()
+    {
+        acts.push(Act::Sync(sync))
+    }
+    ui.end_row();
+}
+fn switch_screen(ui: &mut egui::Ui, facts: &Facts, acts: &mut Vec<Act>) {
+    ui.label("全画面");
+    let mut full = facts.full;
+    if ui.checkbox(&mut full, "").changed() {
+        acts.push(Act::Screen)
+    }
+    ui.end_row();
+}
+fn hint(ui: &mut egui::Ui, text: &str) {
+    ui.label("");
+    ui.label(RichText::new(text).small().color(Color32::from_gray(165)));
+    ui.end_row()
 }
 fn note(ctx: &Context, text: &str) {
     egui::Area::new(egui::Id::unique("note"))

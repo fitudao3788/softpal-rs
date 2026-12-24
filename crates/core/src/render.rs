@@ -215,7 +215,7 @@ impl Frame {
                 .filter_map(|layer| {
                     let surf = cache.get(assets, &layer.src)?;
                     let (iw, ih) = (surf.img.width as i32, surf.img.height as i32);
-                    let r = layer.rect.unwrap_or_else(|| {
+                    let part = layer.rect.unwrap_or_else(|| {
                         let (cw, ch) = surf.cell();
                         let (cols, rows) = ((iw / cw).max(1), (ih / ch).max(1));
                         let col = (layer.cell.0 + layer.cell.1 / rows).clamp(0, cols - 1);
@@ -223,10 +223,10 @@ impl Frame {
                         [cx, cy, cx + cw, cy + ch]
                     });
                     let rect = [
-                        r[0].clamp(0, iw),
-                        r[1].clamp(0, ih),
-                        r[2].clamp(0, iw),
-                        r[3].clamp(0, ih),
+                        part[0].clamp(0, iw),
+                        part[1].clamp(0, ih),
+                        part[2].clamp(0, iw),
+                        part[3].clamp(0, ih),
                     ];
                     let (x, y, scale, rot, color, blend, wave) = (
                         layer.x,
@@ -237,7 +237,7 @@ impl Frame {
                         layer.blend,
                         layer.wave,
                     );
-                    (rect[2] > rect[0] && rect[3] > rect[1]).then(|| {
+                    (rect[2] > rect[0] && rect[3] > rect[1]).then_some({
                         Layer::Quad(Quad {
                             id: layer.id,
                             fine: false,
@@ -337,7 +337,9 @@ impl Frame {
                         }
                     }
                 }
-                Layer::Dim(n) => out.iter_mut().for_each(|p| *p = *p >> n & (255 >> n) * 0x01_0101),
+                Layer::Dim(n) => out
+                    .iter_mut()
+                    .for_each(|p| *p = (*p >> n) & ((255 >> n) * 0x01_0101)),
                 Layer::Ripple(w) => ripple(out, *w),
                 Layer::Fill(c, t) => fill(out, *c, *t),
                 Layer::Fade(from, a) => crossfade(from, out, *a),
@@ -419,13 +421,13 @@ fn draw_band(quad: &Quad, top: i32, buf: &mut [u32]) {
         for row in (y.max(top) - y).max(0)..(top + rows - y).min(rh) {
             let sy = (quad.rect[1] + row) as usize;
             let (s0, s1) = quad.surf.spans[sy];
-            let l = quad.rect[0].max(s0 as i32).max(quad.rect[0] - x);
+            let left = quad.rect[0].max(s0 as i32).max(quad.rect[0] - x);
             let r = quad.rect[2].min(s1 as i32).min(quad.rect[0] + width() as i32 - x);
-            if l >= r {
+            if left >= r {
                 continue;
             }
-            let src = &pixels[sy * image_width + l as usize..sy * image_width + r as usize];
-            let o = (y + row - top) as usize * width() as usize + (x + l - quad.rect[0]) as usize;
+            let src = &pixels[sy * image_width + left as usize..sy * image_width + r as usize];
+            let o = (y + row - top) as usize * width() as usize + (x + left - quad.rect[0]) as usize;
             let dst = &mut buf[o..o + src.len()];
             if plain && quad.surf.opaque {
                 for (d, s) in dst.iter_mut().zip(src) {

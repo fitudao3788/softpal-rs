@@ -73,13 +73,13 @@ impl Engine {
                 let [n, y, m, d, w] = self.args();
                 if let Some(date) = self.save_time(n) {
                     use chrono::Datelike;
-                    for (k, v) in [
+                    for (slot, v) in [
                         (y, date.year()),
                         (m, date.month() as i32),
                         (d, date.day() as i32),
                         (w, date.weekday().num_days_from_sunday() as i32),
                     ] {
-                        self.state.vm.array_set(k, v)
+                        self.state.vm.array_set(slot, v)
                     }
                 }
             }

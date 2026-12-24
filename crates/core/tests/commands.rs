@@ -1095,7 +1095,7 @@ fn a_slider_lets_go_with_the_mouse_button() {
             .collect::<Vec<_>>()
     };
     // Already released: it is over without waiting for another frame.
-    assert_eq!(places(&[false])[0], true);
+    assert!(places(&[false])[0]);
 }
 
 #[test]

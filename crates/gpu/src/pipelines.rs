@@ -74,7 +74,7 @@ impl Maker {
     }
     pub(super) fn scene(&self, pipe: Pipe) -> RenderPipeline {
         use BlendFactor::*;
-        let c = |src_factor, dst_factor, operation| BlendComponent {
+        let component = |src_factor, dst_factor, operation| BlendComponent {
             src_factor,
             dst_factor,
             operation,
@@ -89,14 +89,14 @@ impl Maker {
             Pipe::Rule => ("rule", 0),
         };
         let color = match mode {
-            2 => c(One, One, BlendOperation::Add),
-            3 => c(One, One, BlendOperation::ReverseSubtract),
-            4 => c(Zero, Src, BlendOperation::Add),
-            _ => c(SrcAlpha, OneMinusSrcAlpha, BlendOperation::Add),
+            2 => component(One, One, BlendOperation::Add),
+            3 => component(One, One, BlendOperation::ReverseSubtract),
+            4 => component(Zero, Src, BlendOperation::Add),
+            _ => component(SrcAlpha, OneMinusSrcAlpha, BlendOperation::Add),
         };
         let blend = BlendState {
             color,
-            alpha: c(Zero, One, BlendOperation::Add),
+            alpha: component(Zero, One, BlendOperation::Add),
         };
         let attributes = vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4];
         self.make(

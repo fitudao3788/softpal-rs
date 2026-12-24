@@ -98,13 +98,13 @@ impl Cache {
             self.glyphs.clear()
         }
         let made = if pass == Pass::Shadow {
-            let b = self.mask(font, code, size, Pass::Fill);
+            let base = self.mask(font, code, size, Pass::Fill);
             Mask {
-                x: b.x + 1,
-                y: b.y + 1,
-                w: b.w,
-                h: b.h,
-                alpha: b.alpha.clone(),
+                x: base.x + 1,
+                y: base.y + 1,
+                w: base.w,
+                h: base.h,
+                alpha: base.alpha.clone(),
             }
         } else if pass == Pass::Outline {
             // The glyph moved by one pixel in each of the four directions.
@@ -226,8 +226,8 @@ impl Cache {
                 height,
             } => {
                 let mut i = blank(*width, *height, color & 0xff_ffff);
-                let f = assets.font(*font)?;
-                let (g, ..) = label(&f, text, *size as i32);
+                let face = assets.font(*font)?;
+                let (g, ..) = label(&face, text, *size as i32);
                 for (pass, color) in (Ink {
                     fg: *color,
                     edge: *edge,
@@ -236,7 +236,7 @@ impl Cache {
                 .passes()
                 {
                     for p in &g {
-                        let m = self.mask(&f, p.code, p.size, pass);
+                        let m = self.mask(&face, p.code, p.size, pass);
                         let (px, py) = (1 + p.x as i32 + m.x, 1 + p.y as i32 + m.y);
                         for (o, &c) in m.alpha.iter().enumerate().filter(|c| *c.1 != 0) {
                             let (x, y) = (px + (o % m.w) as i32, py + (o / m.w) as i32);

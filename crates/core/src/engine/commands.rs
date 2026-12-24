@@ -26,20 +26,20 @@ impl Engine {
             let mut vm = self.state.vm.clone();
             let a: Vec<String> = (0..n.min(sp))
                 .map(|_| {
-                    let v = vm.pop();
-                    let mut s = if v == NONE {
+                    let value = vm.pop();
+                    let mut shown = if value == NONE {
                         "none".into()
-                    } else if (v as u32) > 0xffff {
-                        format!("{v:#x}")
+                    } else if (value as u32) > 0xffff {
+                        format!("{value:#x}")
                     } else {
-                        v.to_string()
+                        value.to_string()
                     };
-                    if v & STR != 0 && v > 0 {
-                        s += &format!("{:?}", sjis(&self.text(v)))
-                    } else if (1000..17000).contains(&v) {
-                        s += &format!("[{}]", self.name(v))
+                    if value & STR != 0 && value > 0 {
+                        shown += &format!("{:?}", sjis(&self.text(value)))
+                    } else if (1000..17000).contains(&value) {
+                        shown += &format!("[{}]", self.name(value))
                     }
-                    s
+                    shown
                 })
                 .collect();
             eprintln!(

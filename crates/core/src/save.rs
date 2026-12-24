@@ -75,7 +75,7 @@ pub fn get_str(b: &[u8]) -> &[u8] {
 const BY_NAME: u32 = 0x1000_0000;
 
 /// Renderer attributes followed by the runtime's own sprite attributes.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Image {
     pub file: u32,
     /// visible, colour, x, y, z (floats), centre x/y, width, height, cell width/height, cell x/y,
@@ -85,16 +85,6 @@ pub struct Image {
     /// extra scale (float), colour, alpha offset (i16 pair), 2 reserved.
     pub attr: [u32; 23],
     pub name: [u8; 32],
-}
-impl Default for Image {
-    fn default() -> Self {
-        Self {
-            file: 0,
-            info: [0; 19],
-            attr: [0; 23],
-            name: [0; 32],
-        }
-    }
 }
 impl Image {
     fn body(&mut self, io: &mut Io) {
@@ -386,15 +376,15 @@ impl SaveFile {
             if self.procs.len() == i {
                 self.procs.push((u32::MAX, [0; 2], [0; 3]))
             }
-            let p = &mut self.procs[i];
-            p.0 = io.tag(p.0);
-            if p.0 == 1 {
-                io.words(&mut p.1);
-                if p.1[1] == 0 {
-                    io.words(&mut p.2)
+            let proc = &mut self.procs[i];
+            proc.0 = io.tag(proc.0);
+            if proc.0 == 1 {
+                io.words(&mut proc.1);
+                if proc.1[1] == 0 {
+                    io.words(&mut proc.2)
                 }
             }
-            let end = p.0 == u32::MAX || io.failed();
+            let end = proc.0 == u32::MAX || io.failed();
             if end {
                 self.procs.truncate(i);
                 return;
@@ -428,12 +418,12 @@ impl Group {
         io.words(&mut self.se);
         io.words(&mut self.linked);
         for i in 0..128 {
-            let f = io.tag(self.buttons.get(&i).map_or(0, |b| b.image.file));
-            if f == 0 {
+            let file = io.tag(self.buttons.get(&i).map_or(0, |b| b.image.file));
+            if file == 0 {
                 continue;
             }
             let button = self.buttons.entry(i).or_default();
-            button.image.file = f;
+            button.image.file = file;
             io.words(&mut button.link);
             button.image.body(io);
             button.image.name(io);
@@ -441,12 +431,12 @@ impl Group {
     }
 }
 fn walk_sprite(s: &mut Option<Sprite>, io: &mut Io) {
-    let f = io.tag(s.as_ref().map_or(0, |s| s.image.file));
-    if f == 0 {
+    let file = io.tag(s.as_ref().map_or(0, |s| s.image.file));
+    if file == 0 {
         return;
     }
     let sprite = s.get_or_insert_default();
-    sprite.image.file = f;
+    sprite.image.file = file;
     sprite.image.body(io);
     io.words(&mut sprite.graphic);
     io.word(&mut sprite.anim);
@@ -472,10 +462,10 @@ impl Window {
         if self.mode == 1 {
             io.words(&mut self.page)
         }
-        let f = io.tag(self.base.as_ref().map_or(0, |b| b.file));
-        if f != 0 {
+        let file = io.tag(self.base.as_ref().map_or(0, |b| b.file));
+        if file != 0 {
             let b = self.base.get_or_insert_default();
-            b.file = f;
+            b.file = file;
             b.body(io);
         }
         for i in &mut self.icons {
@@ -593,7 +583,9 @@ impl SystemFile {
 pub fn parse_access(data: &[u8]) -> Vec<(String, u8)> {
     let mut v = data.to_vec();
     crate::crypt::unscramble(&mut v);
-    v.chunks_exact(33)
+    v.as_chunks::<33>()
+        .0
+        .iter()
         .map(|e| (crate::tables::sjis(&e[..32]), e[32]))
         .collect()
 }

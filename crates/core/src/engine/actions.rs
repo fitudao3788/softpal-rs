@@ -192,7 +192,7 @@ impl Engine {
             .get(&slot)
             .and_then(|s| self.cell_size(s))
             .map_or(0, |c| c.0);
-        let Some(sp) = self.state.sprites.get_mut(&slot) else {
+        let Some(sprite) = self.state.sprites.get_mut(&slot) else {
             return;
         };
         let mut offset = Offset::default();
@@ -210,19 +210,19 @@ impl Engine {
                 (offset.x, offset.y) = (params[0] as f32 * progress, params[1] as f32 * progress)
             }
             1 if !commit => {
-                let a = params[1] as f32 * (1.0 - time);
+                let strength = params[1] as f32 * (1.0 - time);
                 offset.rough = true;
                 if params[0] != 0 {
-                    offset.x = a * jitter
+                    offset.x = strength * jitter
                 }
                 if params[0] != 1 {
-                    offset.y = a * jitter2
+                    offset.y = strength * jitter2
                 }
             }
             2 => offset.alpha = params[0] as f32 * progress,
             4 => offset.rot = params[2] as f32 * progress,
             5 => offset.scale = params[0] as f32 / 100.0 * progress,
-            6 => offset.x = (Self::pos_x(params[0], width) - sp.x) as f32 * progress,
+            6 => offset.x = (Self::pos_x(params[0], width) - sprite.x) as f32 * progress,
             10 => {
                 // One pixel per interval in a straight line.
                 let (x, y) = (params[0] as f32, params[1] as f32);
@@ -236,12 +236,12 @@ impl Engine {
                 }
             }
             11 => {
-                sp.cell = (params[0], params[1]);
-                sp.rect = None;
+                sprite.cell = (params[0], params[1]);
+                sprite.rect = None;
                 return;
             }
             12 => {
-                sp.rect = Some([
+                sprite.rect = Some([
                     params[0],
                     params[1],
                     params[0].saturating_add(params[2]),
@@ -250,17 +250,18 @@ impl Engine {
                 return;
             }
             16 => {
-                let r = sp.rect.unwrap_or([
-                    sp.cell.0 * whole.0,
-                    sp.cell.1 * whole.1,
-                    (sp.cell.0 + 1) * whole.0,
-                    (sp.cell.1 + 1) * whole.1,
+                let from = sprite.rect.unwrap_or([
+                    sprite.cell.0 * whole.0,
+                    sprite.cell.1 * whole.1,
+                    (sprite.cell.0 + 1) * whole.0,
+                    (sprite.cell.1 + 1) * whole.1,
                 ]);
-                let rect = std::array::from_fn(|i| r[i] + (params[1 + i] as f32 * progress).round() as i32);
+                let rect =
+                    std::array::from_fn(|i| from[i] + (params[1 + i] as f32 * progress).round() as i32);
                 if commit {
-                    sp.rect = Some(rect)
+                    sprite.rect = Some(rect)
                 } else {
-                    sp.act.rect = Some(rect)
+                    sprite.act.rect = Some(rect)
                 }
                 return;
             }
@@ -283,25 +284,27 @@ impl Engine {
             _ => return,
         }
         if commit {
-            sp.x += offset.x.round() as i32;
-            sp.y += offset.y.round() as i32;
-            sp.scale += offset.scale;
-            sp.rot[2] += offset.rot as i32;
-            let a = ((sp.color >> 24) as f32 + offset.alpha).round().clamp(0.0, 255.0) as u32;
-            sp.color = tinted(sp.color & 0xff_ffff | a << 24, offset.color);
+            sprite.x += offset.x.round() as i32;
+            sprite.y += offset.y.round() as i32;
+            sprite.scale += offset.scale;
+            sprite.rot[2] += offset.rot as i32;
+            let a = ((sprite.color >> 24) as f32 + offset.alpha)
+                .round()
+                .clamp(0.0, 255.0) as u32;
+            sprite.color = tinted(sprite.color & 0xff_ffff | a << 24, offset.color);
         } else {
-            sp.act.add(&offset, 1.0)
+            sprite.act.add(&offset, 1.0)
         }
     }
 
     pub(super) fn add_section(&mut self, kind: u8, n: usize) {
         let line = self.state.vm.pop();
         let target = if kind == 3 { 0 } else { self.state.vm.pop() };
-        let mut p = [0; 10];
-        p.iter_mut().take(n).for_each(|p| *p = self.state.vm.pop());
+        let mut params = [0; 10];
+        params.iter_mut().take(n).for_each(|p| *p = self.state.vm.pop());
         let dur = self.state.vm.pop().max(1) as u32;
         if kind >= 18 {
-            p[9] = self.state.vm.pop()
+            params[9] = self.state.vm.pop()
         }
         let cur = self.state.action_cur;
         if (0..32).contains(&line) {
@@ -312,7 +315,7 @@ impl Engine {
                 .push(Section {
                     kind,
                     target,
-                    params: p,
+                    params,
                     dur,
                 })
         }

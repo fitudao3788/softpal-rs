@@ -82,12 +82,12 @@ impl<R: Read + Seek> Video<R> {
                 begin = find(&self.buf, from).map(|i| i + 3);
                 from = begin.unwrap_or(self.buf.len().saturating_sub(2).max(from))
             }
-            if let Some(s) = begin {
+            if let Some(start) = begin {
                 if let Some(e) = find(&self.buf, from) {
                     self.at = e;
-                    return Some((s, e));
+                    return Some((start, e));
                 }
-                from = self.buf.len().saturating_sub(2).max(s);
+                from = self.buf.len().saturating_sub(2).max(start);
             }
             if self.eof {
                 self.at = self.buf.len();
@@ -259,7 +259,7 @@ impl Picture {
                 }
             }
         };
-        if same && w % 2 == 0 {
+        if same && w.is_multiple_of(2) {
             for (y, out) in bgrx.chunks_exact_mut(w * 4).enumerate() {
                 line(y, out)
             }

@@ -32,13 +32,13 @@ fn flake(petals: bool, i: u64, t: u64, wind: i32, (w, h): (i32, i32), size: i32)
     }
     .max(500) as u64;
     let x1 = hash(i, 1 + t / dur, 2) % (w * 3 / 2) - w / 4;
-    let p = (t % dur) as f32 / dur as f32;
-    let x = (x1 - wind) as f32 + wind as f32 * p;
+    let progress = (t % dur) as f32 / dur as f32;
+    let x = (x1 - wind) as f32 + wind as f32 * progress;
     let sway = ((hash(i, 0, 3) as u64 + t / 16) % 512) as f32 * std::f32::consts::TAU / 512.0;
     (
         layer,
         x + 50.0 * sway.sin(),
-        y0 as f32 + (y1 - y0) as f32 * p,
+        y0 as f32 + (y1 - y0) as f32 * progress,
         if petals {
             1.0 - (2 - layer) as f32 * 0.25
         } else {

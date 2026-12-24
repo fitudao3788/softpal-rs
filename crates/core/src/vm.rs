@@ -77,24 +77,24 @@ impl<B: Default> Vm<B> {
     fn operand(&mut self, code: &[u32]) -> Option<Loc> {
         let word = *code.get(self.pc)?;
         self.pc += 1;
-        let lo = (word & 0xffff) as usize;
-        let hi = (word >> 16 & 0xfff) as i32;
-        let loc = |s: &Self| s.mem.get(LOCAL + lo).copied().filter(|_| lo < 255);
+        let low = (word & 0xffff) as usize;
+        let high = (word >> 16 & 0xfff) as i32;
+        let loc = |s: &Self| s.mem.get(LOCAL + low).copied().filter(|_| low < 255);
         Some(match word >> 28 {
             1 => Loc::Mem(Self::mem_idx(GLOBAL, loc(self)?)?),
             2 => Loc::Mem(Self::mem_idx(WORK, loc(self)?)?),
-            3 => Loc::Mem(Self::idx(STACK, 64, lo as i32)?),
-            4 => Loc::Mem(Self::idx(LOCAL, 255, lo as i32)?),
+            3 => Loc::Mem(Self::idx(STACK, 64, low as i32)?),
+            4 => Loc::Mem(Self::idx(LOCAL, 255, low as i32)?),
             5 => {
-                let h = if hi != 0 { hi + self.mem[BASE] } else { 0 };
+                let h = if high != 0 { high + self.mem[BASE] } else { 0 };
                 Loc::Mem(Self::mem_idx(ARRAY, h.checked_add(loc(self)?)?)?)
             }
-            6 => Loc::Table(Self::idx(4, self.table.len(), hi.checked_add(loc(self)?)?)?),
+            6 => Loc::Table(Self::idx(4, self.table.len(), high.checked_add(loc(self)?)?)?),
             7 => {
-                let h = *self.table.get(hi as usize + 4)? >> 16 & 0xfff;
+                let h = *self.table.get(high as usize + 4)? >> 16 & 0xfff;
                 Loc::Table(Self::idx(4, self.table.len(), h.checked_add(loc(self)?)?)?)
             }
-            8 => Loc::Mem(Self::mem_idx(ARGS, self.mem[ARG_TOP].checked_sub(lo as i32)?)?),
+            8 => Loc::Mem(Self::mem_idx(ARGS, self.mem[ARG_TOP].checked_sub(low as i32)?)?),
             9 => Loc::Mem(BASE),
             _ => Loc::Imm(word as i32),
         })
@@ -231,7 +231,7 @@ impl<B: Default> Vm<B> {
                 let s = self.operand(code)?;
                 let right = self.read(&s)?;
                 let left = if o == 1 { 0 } else { self.read(&location)? };
-                let v = match o {
+                let result = match o {
                     0x01 => right,
                     0x02 => left.wrapping_add(right),
                     0x03 => left.wrapping_sub(right),
@@ -264,7 +264,7 @@ impl<B: Default> Vm<B> {
                     0x1b => left.wrapping_shl(right as u32),
                     _ => left.wrapping_shr(right as u32),
                 };
-                self.write(&location, v)?;
+                self.write(&location, result)?;
             }
             0x09 => {
                 let l = self.operand(code)?;

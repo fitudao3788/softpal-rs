@@ -30,14 +30,14 @@ impl Engine {
             return None;
         }
         if let Some(h) = name.strip_prefix('#') {
-            let c = u32::from_str_radix(h, 16).unwrap_or(0);
+            let color = u32::from_str_radix(h, 16).unwrap_or(0);
             return Some(Source::Solid(
                 width(),
                 height(),
                 if h.len() <= 6 && !h.is_empty() {
-                    c | 0xff00_0000
+                    color | 0xff00_0000
                 } else {
-                    c
+                    color
                 },
             ));
         }
@@ -203,7 +203,7 @@ impl Engine {
             .iter()
             .filter_map(|(k, s)| Some((*k, s.rel.clone()?)))
             .collect();
-        for (k, relation) in v {
+        for (child, relation) in v {
             let Some((p, (pw, ph))) = self
                 .state
                 .sprites
@@ -212,7 +212,7 @@ impl Engine {
             else {
                 continue;
             };
-            let Some((w, h)) = self.state.sprites.get(&k).and_then(|s| self.cell_size(s)) else {
+            let Some((w, h)) = self.state.sprites.get(&child).and_then(|s| self.cell_size(s)) else {
                 continue;
             };
             let scale = p.scale + p.act.scale + p.anim_off.scale;
@@ -223,7 +223,7 @@ impl Engine {
             let x = (p.x + p.ox) as f32 + p.act.x + p.anim_off.x;
             let y = (p.y + p.oy) as f32 + p.act.y + p.anim_off.y;
             let alpha = p.act.alpha + p.anim_off.alpha;
-            let sprite = self.state.sprites.get_mut(&k).unwrap();
+            let sprite = self.state.sprites.get_mut(&child).unwrap();
             (sprite.x, sprite.y, sprite.depth) =
                 (place(x, pw, w, sprite.ox), place(y, ph, h, sprite.oy), p.depth);
             sprite.scale = scale + relation.scale;

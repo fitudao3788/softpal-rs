@@ -159,60 +159,6 @@ pub(super) fn ini_set(old: &[u8], section: &[u8], key: &[u8], value: &[u8]) -> V
     lines.join(&b"\r\n"[..])
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn names() {
-        assert!(
-            valid_name("日本".as_bytes()) == valid_name("日本".as_bytes()) && valid_name(&encode("太郎"))
-        );
-        for bad in ["", "abc", "太郎a", "　　", "あああああああああああああああああ"] {
-            assert!(!valid_name(&encode(bad)), "{bad}")
-        }
-    }
-    #[test]
-    fn only_pages_are_opened() {
-        for ok in ["http://example.com/", "https://a.b/c?d=e&f"] {
-            assert!(is_page(ok))
-        }
-        for bad in [
-            "calc.exe",
-            "file:///c:/x",
-            "http://",
-            "http:// a",
-            "http://a\" b",
-            "HTTP:x",
-            "http://-x",
-        ] {
-            assert!(!is_page(bad), "{bad}")
-        }
-    }
-    #[test]
-    fn ini_edits() {
-        let a = ini_set(b"", b"s", b"k", b"1");
-        assert_eq!(a, b"[s]\r\nk=1\r\n");
-        let b = ini_set(
-            b"; c\r\n[a]\r\nx = 1\r\n[S]\r\nK = 0\r\nz=2\r\n[b]\r\n",
-            b"s",
-            b"k",
-            b"\"v\"",
-        );
-        assert_eq!(b, b"; c\r\n[a]\r\nx = 1\r\n[S]\r\nk=\"v\"\r\nz=2\r\n[b]\r\n");
-        assert_eq!(
-            ini_set(b"[a]\r\nx=1\r\n[b]\r\n", b"a", b"y", b"2"),
-            b"[a]\r\nx=1\r\ny=2\r\n[b]\r\n"
-        );
-    }
-    #[test]
-    fn virtual_keys() {
-        assert_eq!(
-            (vk_bit(0x70), vk_bit(0x7b), vk_bit(0x20), vk_bit(0x99)),
-            (keys::F1, keys::F1 << 11, 1 << 1, 0)
-        );
-    }
-}
-
 impl Engine {
     pub fn player_name(&self) -> String {
         sjis(&self.ext.player)
@@ -224,14 +170,14 @@ impl Engine {
     }
 
     /// Keeps a message for the debug view and prints it while debugging.
-    pub fn report(&mut self, s: String) {
+    pub fn report(&mut self, line: String) {
         if self.debug {
-            eprintln!("[{}] {s}", self.state.now)
+            eprintln!("[{}] {line}", self.state.now)
         }
         if self.log.len() >= 500 {
             self.log.pop_front();
         }
-        self.log.push_back(s);
+        self.log.push_back(line);
     }
 
     /// Derives the key state the script can ask for and feeds typed text to the name entry.
@@ -286,15 +232,15 @@ impl Engine {
         (x.push, x.on, x.pull) = (i.keys, was & i.held, was & !i.held);
         x.sum |= i.keys;
         let typed = std::mem::take(&mut i.typed);
-        if let Some(e) = &mut x.entry {
+        if let Some(entry) = &mut x.entry {
             for c in typed.chars() {
                 if c == '\u{8}' {
-                    e.text.pop();
+                    entry.text.pop();
                 } else if !c.is_control()
-                    && e.text.chars().count() < e.max
+                    && entry.text.chars().count() < entry.max
                     && !encoding_rs::SHIFT_JIS.encode(c.encode_utf8(&mut [0; 4])).2
                 {
-                    e.text.push(c)
+                    entry.text.push(c)
                 }
             }
         }
@@ -367,45 +313,45 @@ impl Engine {
         let Some(f) = self.assets.font(self.state.font_type) else {
             return;
         };
-        let t = &mut self.state.text;
-        let size = t.size as f32;
-        let tall = layout(&f, body, size, t.w, 0, t.spacing).bottom;
-        let [x, y, _, h] = t.page_at;
-        if t.used + tall + t.size + y + 2 > h {
-            t.page.clear();
-            t.used = 0
+        let text_box = &mut self.state.text;
+        let size = text_box.size as f32;
+        let tall = layout(&f, body, size, text_box.w, 0, text_box.spacing).bottom;
+        let [x, y, _, h] = text_box.page_at;
+        if text_box.used + tall + text_box.size + y + 2 > h {
+            text_box.page.clear();
+            text_box.used = 0
         }
-        let step = t.size + t.spacing + 3;
-        let mut at = y + if t.page.is_empty() {
+        let step = text_box.size + text_box.spacing + 3;
+        let mut at = y + if text_box.page.is_empty() {
             0
         } else {
-            let p = layout(&f, &t.page, size, t.w, 0, t.spacing);
+            let p = layout(&f, &text_box.page, size, text_box.w, 0, text_box.spacing);
             p.bottom - p.step
         };
         if !name.is_empty() {
-            if t.spacing > 0 {
-                at += 1 + t.spacing
+            if text_box.spacing > 0 {
+                at += 1 + text_box.spacing
             }
-            if !t.page.is_empty() {
-                t.page.extend(b"<br>");
+            if !text_box.page.is_empty() {
+                text_box.page.extend(b"<br>");
                 at += step
             }
-            t.named = true;
-            t.above = t.page.len();
-            (t.name_x, t.name_y) = (x, at);
-            t.page.extend(name);
-            t.page.extend(b"<br>");
-            at += t.size + 2;
+            text_box.named = true;
+            text_box.above = text_box.page.len();
+            (text_box.name_x, text_box.name_y) = (x, at);
+            text_box.page.extend(name);
+            text_box.page.extend(b"<br>");
+            at += text_box.size + 2;
         } else {
-            if std::mem::take(&mut t.named) && !t.page.is_empty() {
-                t.page.extend(b"<br>");
+            if std::mem::take(&mut text_box.named) && !text_box.page.is_empty() {
+                text_box.page.extend(b"<br>");
                 at += step
             }
-            t.above = t.page.len();
+            text_box.above = text_box.page.len();
         }
-        (t.x, t.y, t.used) = (x, at, at + tall);
-        t.page.extend(body);
-        t.page.extend(b"<br><reset>");
+        (text_box.x, text_box.y, text_box.used) = (x, at, at + tall);
+        text_box.page.extend(body);
+        text_box.page.extend(b"<br><reset>");
     }
 
     // ---- sounds -----------------------------------------------------------------------------
@@ -413,15 +359,15 @@ impl Engine {
         let now = self.state.now;
         let v: Vec<_> = self.state.fades.iter().map(|(k, f)| (*k, *f)).collect();
         for (k, (from, to, start, dur)) in v {
-            let t = (now.saturating_sub(start) as f32 / dur.max(1) as f32).min(1.0);
-            if t >= 1.0 {
+            let progress = (now.saturating_sub(start) as f32 / dur.max(1) as f32).min(1.0);
+            if progress >= 1.0 {
                 self.state.fades.remove(&k);
             }
             let Some(p) = self.state.sounds.get_mut(&k) else {
                 self.state.fades.remove(&k);
                 continue;
             };
-            let new = from + ((to - from) as f32 * t) as i32;
+            let new = from + ((to - from) as f32 * progress) as i32;
             if new == p.volume {
                 continue;
             }
@@ -462,14 +408,14 @@ impl Engine {
         let Some(n) = self.ini_name(file) else {
             return false;
         };
-        let p = self.save_dir.join(&n);
-        let old = std::fs::read(&p)
+        let path = self.save_dir.join(&n);
+        let old = std::fs::read(&path)
             .ok()
             .or_else(|| self.assets.get(&n).map(<[u8]>::to_vec))
             .unwrap_or_default();
         let new = ini_set(&old, &self.text(section), &self.text(key), &value);
         let ok = std::fs::create_dir_all(&self.save_dir)
-            .and_then(|()| std::fs::write(&p, &new))
+            .and_then(|()| std::fs::write(&path, &new))
             .is_ok();
         self.ext.inis.insert(n, parse_ini(&new));
         ok
@@ -488,5 +434,59 @@ impl Engine {
                 },
             )
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn names() {
+        assert!(
+            valid_name("日本".as_bytes()) == valid_name("日本".as_bytes()) && valid_name(&encode("太郎"))
+        );
+        for bad in ["", "abc", "太郎a", "　　", "あああああああああああああああああ"] {
+            assert!(!valid_name(&encode(bad)), "{bad}")
+        }
+    }
+    #[test]
+    fn only_pages_are_opened() {
+        for ok in ["http://example.com/", "https://a.b/c?d=e&f"] {
+            assert!(is_page(ok))
+        }
+        for bad in [
+            "calc.exe",
+            "file:///c:/x",
+            "http://",
+            "http:// a",
+            "http://a\" b",
+            "HTTP:x",
+            "http://-x",
+        ] {
+            assert!(!is_page(bad), "{bad}")
+        }
+    }
+    #[test]
+    fn ini_edits() {
+        let a = ini_set(b"", b"s", b"k", b"1");
+        assert_eq!(a, b"[s]\r\nk=1\r\n");
+        let b = ini_set(
+            b"; c\r\n[a]\r\nx = 1\r\n[S]\r\nK = 0\r\nz=2\r\n[b]\r\n",
+            b"s",
+            b"k",
+            b"\"v\"",
+        );
+        assert_eq!(b, b"; c\r\n[a]\r\nx = 1\r\n[S]\r\nk=\"v\"\r\nz=2\r\n[b]\r\n");
+        assert_eq!(
+            ini_set(b"[a]\r\nx=1\r\n[b]\r\n", b"a", b"y", b"2"),
+            b"[a]\r\nx=1\r\ny=2\r\n[b]\r\n"
+        );
+    }
+    #[test]
+    fn virtual_keys() {
+        assert_eq!(
+            (vk_bit(0x70), vk_bit(0x7b), vk_bit(0x20), vk_bit(0x99)),
+            (keys::F1, keys::F1 << 11, 1 << 1, 0)
+        );
     }
 }

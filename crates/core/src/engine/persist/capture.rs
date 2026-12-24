@@ -136,7 +136,9 @@ impl Engine {
         save.history_count = self.history.len() as u32;
         for (d, h) in save
             .history
-            .chunks_exact_mut(save::HISTORY_ENTRY)
+            .as_chunks_mut::<{ save::HISTORY_ENTRY }>()
+            .0
+            .iter_mut()
             .zip(self.history.iter().rev())
         {
             put_str(&mut d[..255], fit(&h.name, 254));
@@ -164,7 +166,13 @@ impl Engine {
             d.copy_from_slice(s)
         }
         save.next_string = self.state.next_string as u32;
-        for (d, s) in save.strings.chunks_exact_mut(255).zip(&self.state.strings) {
+        for (d, s) in save
+            .strings
+            .as_chunks_mut::<255>()
+            .0
+            .iter_mut()
+            .zip(&self.state.strings)
+        {
             put_str(d, s)
         }
         save.base_priority = self.state.priority;

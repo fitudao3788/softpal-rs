@@ -62,13 +62,13 @@ impl Engine {
             4 => self.start_weather(true),
             // raster
             5 => {
-                let a = self.args();
+                let words = self.args();
                 self.state.raster = Some((
-                    a,
+                    words,
                     Wave {
-                        x: a[1],
-                        y: a[2],
-                        period: a[3].max(1) as u32,
+                        x: words[1],
+                        y: words[2],
+                        period: words[3].max(1) as u32,
                         start: now,
                         end: None,
                     },

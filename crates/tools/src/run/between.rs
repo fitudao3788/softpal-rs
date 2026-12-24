@@ -36,9 +36,9 @@ impl Moved {
         // No channel may leave the range of the two pictures and their surroundings when nothing moves.
         let ends = (w.longest().0 == 0.0).then(|| (before.pixels(), after.pixels()));
         for i in 1..=parts {
-            let c = Instant::now();
+            let started = Instant::now();
             let frame = w.at(i as f32 / (parts + 1) as f32);
-            (self.ms, self.made) = (self.ms + c.elapsed().as_secs_f64() * 1e3, self.made + 1);
+            (self.ms, self.made) = (self.ms + started.elapsed().as_secs_f64() * 1e3, self.made + 1);
             let px = frame.pixels();
             if let Some(g) = &mut gpu {
                 g.draw(&frame).map_err(|e| format!("{ms} ms: {e}"))?;

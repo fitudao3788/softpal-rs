@@ -19,12 +19,12 @@ impl Engine {
             // strgetcf
             5 => {
                 let [s, off, len] = self.args();
-                let b = self.name_bytes(s);
-                let o = (off.max(0) as usize).min(b.len());
+                let source = self.name_bytes(s);
+                let o = (off.max(0) as usize).min(source.len());
                 let v = if len > 0 {
-                    number(&b[o..(o + len as usize).min(b.len())])
+                    number(&source[o..(o + len as usize).min(source.len())])
                 } else {
-                    b.get(o).map_or(0, |c| *c as i8 as i32)
+                    source.get(o).map_or(0, |c| *c as i8 as i32)
                 };
                 self.ret(v)
             }
@@ -55,7 +55,7 @@ impl Engine {
                 let a: [i32; 8] = self.args();
                 let f = self.text(fmt);
                 let mut it = a.into_iter();
-                let v = format_with(&f, |c| {
+                let formatted = format_with(&f, |c| {
                     let v = it.next().unwrap_or(0);
                     (
                         v,
@@ -66,7 +66,7 @@ impl Engine {
                         },
                     )
                 });
-                self.set_string(dst, v)
+                self.set_string(dst, formatted)
             }
             0xa => {
                 let _ = self.args::<1>();
@@ -111,11 +111,11 @@ impl Engine {
             // open_file
             0x1e => {
                 let [n] = self.args();
-                let v = self
+                let opened = self
                     .assets
                     .find(&self.name(n), &["CSV", "TXT"])
                     .map(|(_, d)| parse_csv(d));
-                let v = v.map_or(0, |f| {
+                let v = opened.map_or(0, |f| {
                     let i = self
                         .state
                         .files

@@ -70,7 +70,7 @@ impl Engine {
                 if let Some(i) = i {
                     self.notice_new &= !(1 << i)
                 }
-                self.ret(i.map_or(-1, |i| i as i32))
+                self.ret(i.unwrap_or(-1))
             }
             // get_message_param
             2 => {

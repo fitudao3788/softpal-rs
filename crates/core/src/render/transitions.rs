@@ -2,9 +2,9 @@
 use super::*;
 
 /// Lays `from` over the frame with opacity `a` (0..=255).
-pub(super) fn crossfade(from: &[u32], to: &mut [u32], a: u32) {
+pub(super) fn crossfade(from: &[u32], to: &mut [u32], alpha: u32) {
     // 255 has to cover completely.
-    let a = a + (a >> 7);
+    let a = alpha + (alpha >> 7);
     to.par_iter_mut()
         .zip(from)
         .with_min_len(16384)

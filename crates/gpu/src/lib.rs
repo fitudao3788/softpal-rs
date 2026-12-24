@@ -1,6 +1,6 @@
 //! Paints pictures with a graphics card and brings them to the window.
 use softpal_core::{
-    render::{Frame, Layer, Mask, Quad, Shared, Surface},
+    render::{Frame, Glyph, Layer, Mask, Quad, Reveal, Shared, Surface},
     scene::{height, width},
 };
 use std::{
@@ -259,7 +259,9 @@ impl Gpu {
             .chunks_exact(row as usize)
             .flat_map(|r| {
                 r[..w as usize * 4]
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|p| (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32)
             })
             .collect())

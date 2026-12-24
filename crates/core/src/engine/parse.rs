@@ -41,7 +41,7 @@ pub(super) struct Graphic {
 pub(super) fn parse_graphics(b: &[u8]) -> HashMap<String, Graphic> {
     let mut graphics = HashMap::new();
     // 16 byte signature, 255 (count, offset) pairs by first letter, 132 byte records.
-    for e in b.get(16 + 255 * 8..).unwrap_or(&[]).chunks_exact(132) {
+    for e in b.get(16 + 255 * 8..).unwrap_or(&[]).as_chunks::<132>().0 {
         let w = |o: usize| u32_at(e, o).unwrap_or(0) as i32;
         let name = |o: usize| sjis(&e[o..o + 32]).to_uppercase();
         let on = |bit: i32| w(32) & bit != 0;
@@ -67,8 +67,8 @@ pub(super) fn parse_csv(bytes: &[u8]) -> CsvFile {
         strings: vec![],
         pos: 0,
     };
-    for l in bytes.split(|&c| c == b'\n') {
-        let l = l.strip_suffix(b"\r").unwrap_or(l);
+    for line in bytes.split(|&c| c == b'\n') {
+        let l = line.strip_suffix(b"\r").unwrap_or(line);
         let l = l.windows(2).position(|w| w == b"//").map_or(l, |i| &l[..i]);
         if l.iter().all(u8::is_ascii_whitespace) {
             continue;

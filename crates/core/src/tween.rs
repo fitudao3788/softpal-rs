@@ -68,35 +68,37 @@ impl Motion {
                     .find(|m| std::mem::discriminant(*m) == std::mem::discriminant(layer))
             };
             let change = match layer {
-                Layer::Quad(p) => quads.get(&p.id).and_then(|quad| {
-                    let (from, to) = (place(p), place(quad));
+                Layer::Quad(earlier) => quads.get(&earlier.id).and_then(|quad| {
+                    let (from, to) = (place(earlier), place(quad));
                     let by: [f32; 4] = std::array::from_fn(|i| to[i] - from[i]);
                     if by != [0.0; 4] {
-                        self.0.insert(p.id, by);
+                        self.0.insert(earlier.id, by);
                     }
-                    let old = before.get(&p.id).copied().unwrap_or_default();
+                    let old = before.get(&earlier.id).copied().unwrap_or_default();
                     let jump =
                         (0..4).any(|i| by[i] != 0.0 && (by[i] - old[i]).abs() > JUMP[i].max(old[i].abs()));
-                    if p.surf != quad.surf
-                        || p.blend != quad.blend
+                    if earlier.surf != quad.surf
+                        || earlier.blend != quad.blend
                         || jump
                         || [0, 8, 16, 24]
                             .iter()
-                            .any(|s| (p.color >> s & 255).abs_diff(quad.color >> s & 255) > FLASH)
+                            .any(|s| (earlier.color >> s & 255).abs_diff(quad.color >> s & 255) > FLASH)
                     {
                         return None;
                     }
                     // The phase of a ripple starts over now and then.
-                    let wave = p
+                    let wave = earlier
                         .wave
                         .zip(quad.wave)
                         .filter(|(a, b)| a != b && b[0] >= a[0])
                         .map(|w| w.1);
-                    (by != [0.0; 4] || p.color != quad.color || wave.is_some()).then_some(Change::Quad {
-                        by,
-                        color: quad.color,
-                        wave,
-                    })
+                    (by != [0.0; 4] || earlier.color != quad.color || wave.is_some()).then_some(
+                        Change::Quad {
+                            by,
+                            color: quad.color,
+                            wave,
+                        },
+                    )
                 }),
                 Layer::Text { glyphs, reveal, .. } => match (reveal, texts.next()) {
                     (

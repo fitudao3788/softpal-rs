@@ -135,23 +135,7 @@ impl ApplicationHandler for App {
             WindowEvent::MouseInput { state, button, .. } => match button {
                 MouseButton::Left => self.press(state == ElementState::Pressed),
                 MouseButton::Right | MouseButton::Middle => {
-                    let (down, bit) = (
-                        state == ElementState::Pressed,
-                        if button == MouseButton::Right {
-                            keys::RIGHT_BUTTON
-                        } else {
-                            keys::MIDDLE_BUTTON
-                        },
-                    );
-                    if down {
-                        self.input.keys |= bit;
-                        self.input.held |= bit
-                    } else {
-                        self.input.held &= !bit
-                    }
-                    if bit == keys::RIGHT_BUTTON {
-                        self.input.right |= down
-                    }
+                    self.other_button(button, state == ElementState::Pressed)
                 }
                 _ => {}
             },
@@ -181,36 +165,7 @@ impl ApplicationHandler for App {
                     self.input.held &= !key_bit(k)
                 }
             }
-            WindowEvent::KeyboardInput { event, .. } => {
-                if self.typing && !resting {
-                    if event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace)
-                    {
-                        self.input.typed.push('\u{8}')
-                    } else if let Some(t) = &event.text {
-                        self.input.typed += t
-                    }
-                }
-                let PhysicalKey::Code(k) = event.physical_key else {
-                    return;
-                };
-                let settings = k == KeyCode::KeyS && self.mods.alt_key();
-                if resting && !(settings && self.ui.panel() == Some(&Panel::Settings)) {
-                    return;
-                }
-                if event.repeat || self.opt.debug && !self.typing && self.debug_key(k) {
-                    return;
-                }
-                if settings && !self.typing {
-                    if resting {
-                        self.act(Act::Close)
-                    } else {
-                        self.ui.open(Panel::Settings)
-                    }
-                } else if !resting {
-                    self.input.keys |= key_bit(k);
-                    self.input.held |= key_bit(k);
-                }
-            }
+            WindowEvent::KeyboardInput { event, .. } => self.key_pressed(event, resting),
             _ => {}
         }
     }
@@ -272,6 +227,54 @@ impl ApplicationHandler for App {
 }
 
 impl App {
+    /// `resting`: the game waits while a panel is open.
+    fn key_pressed(&mut self, event: KeyEvent, resting: bool) {
+        if self.typing && !resting {
+            if event.logical_key == winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) {
+                self.input.typed.push('\u{8}')
+            } else if let Some(t) = &event.text {
+                self.input.typed += t
+            }
+        }
+        let PhysicalKey::Code(k) = event.physical_key else {
+            return;
+        };
+        let settings = k == KeyCode::KeyS && self.mods.alt_key();
+        if resting && !(settings && self.ui.panel() == Some(&Panel::Settings)) {
+            return;
+        }
+        if event.repeat || self.opt.debug && !self.typing && self.debug_key(k) {
+            return;
+        }
+        if settings && !self.typing {
+            if resting {
+                self.act(Act::Close)
+            } else {
+                self.ui.open(Panel::Settings)
+            }
+        } else if !resting {
+            self.input.keys |= key_bit(k);
+            self.input.held |= key_bit(k);
+        }
+    }
+
+    fn other_button(&mut self, button: MouseButton, down: bool) {
+        let bit = if button == MouseButton::Right {
+            keys::RIGHT_BUTTON
+        } else {
+            keys::MIDDLE_BUTTON
+        };
+        if down {
+            self.input.keys |= bit;
+            self.input.held |= bit
+        } else {
+            self.input.held &= !bit
+        }
+        if bit == keys::RIGHT_BUTTON {
+            self.input.right |= down
+        }
+    }
+
     pub(super) fn frame(&mut self, el: &ActiveEventLoop) {
         let started = Instant::now();
         let Some(v) = &mut self.view else { return };
@@ -390,11 +393,11 @@ impl App {
                         let _ = v.window.request_inner_size(LogicalSize::new(w, h));
                     }
                 }
-                Event::Title(s) => {
-                    self.caption = if s.is_empty() {
+                Event::Title(title) => {
+                    self.caption = if title.is_empty() {
                         self.title.clone()
                     } else {
-                        format!("{} - {s}", self.title)
+                        format!("{} - {title}", self.title)
                     };
                     if let Some(v) = &self.view {
                         v.window.set_title(&self.caption)
@@ -420,13 +423,13 @@ impl App {
                     self.pointer = Some((n.clone(), x, y));
                     self.set_cursor(el, n, x, y)
                 }
-                Event::TextInput(r) => {
-                    self.typing = r.is_some();
+                Event::TextInput(field) => {
+                    self.typing = field.is_some();
                     let Some(View { window: w, .. }) = &self.view else {
                         continue;
                     };
                     w.set_ime_allowed(self.typing);
-                    if let Some([x, y, rw, rh]) = r {
+                    if let Some([x, y, rw, rh]) = field {
                         let s = w.inner_size();
                         let (ox, oy, pw, ph) = scale::fit(s.width, s.height);
                         let k = |v: i32, p: u32, c: u32| v as f64 * p as f64 / c as f64;

@@ -34,6 +34,9 @@ pub(super) fn mosaic(px: &mut [u8], w: usize, h: usize, n: usize) {
     }
 }
 
+/// Depth and painter of something that is not a sprite, and the number of draws below it once that is known.
+type Part = (i32, fn(&mut Engine, &mut Frame), Option<usize>);
+
 impl Engine {
     // ---- frame ----------------------------------------------------------------------------
     /// A screen change; `click` tells whether a click ends it.
@@ -65,18 +68,18 @@ impl Engine {
     }
 
     pub(super) fn jitter(&mut self, shake: &Shake) -> (i32, i32) {
-        let k = if shake.dur > 0 {
+        let strength = if shake.dur > 0 {
             1.0 - (self.state.now.saturating_sub(shake.start)) as f32 / shake.dur as f32
         } else {
             1.0
         };
-        let a = ((shake.amp * 2) as f32 * k.max(0.0)) as i32;
-        if a < 1 {
+        let range = ((shake.amp * 2) as f32 * strength.max(0.0)) as i32;
+        if range < 1 {
             return (0, 0);
         }
         let (x, y) = (
-            (self.random() as i32 & 0xffff) % a - a / 2,
-            (self.random() as i32 & 0xffff) % a - a / 2,
+            (self.random() as i32 & 0xffff) % range - range / 2,
+            (self.random() as i32 & 0xffff) % range - range / 2,
         );
         match shake.kind {
             0 => (0, y),
@@ -121,17 +124,10 @@ impl Engine {
             return out;
         }
         let global = self.state.shake.clone().map_or((0, 0), |s| self.jitter(&s));
-        let mut order: Vec<(i32, i32)> = self
-            .state
-            .sprites
-            .iter()
-            .filter(|(_, s)| s.visible)
-            .map(|(k, s)| (s.z, *k))
-            .collect();
-        order.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let order = self.drawing_order();
         let mut draws = Vec::with_capacity(order.len() + 8);
-        // What is not a sprite has its place between them, too: the depth, the part, and what it comes before.
-        let mut parts: Vec<(i32, fn(&mut Self, &mut Frame), Option<usize>)> = vec![
+        // What is not a sprite has its place between them, too.
+        let mut parts: Vec<Part> = vec![
             (TEXT_DRAW_Z, Self::draw_text, None),
             (self.state.select_z, Self::draw_choices, None),
         ];
@@ -165,62 +161,7 @@ impl Engine {
                 .iter_mut()
                 .filter(|p| p.2.is_none() && z < p.0)
                 .for_each(|p| p.2 = Some(draws.len()));
-            let own = self.state.sprites[&slot]
-                .shake
-                .clone()
-                .map_or((0, 0), |s| self.jitter(&s));
-            let sprite = &self.state.sprites[&slot];
-            let shift = if sprite.locked || slot >= BTN_SLOT || slot == BASE_SLOT {
-                (0, 0)
-            } else {
-                global
-            };
-            let (a, b) = (&sprite.act, &sprite.anim_off);
-            // Shaking is meant to be rough, and the waiting icons go from one place to the next at once.
-            let shaken = (BASE_SLOT + 1..=BASE_SLOT + 3).contains(&slot)
-                || sprite.shake.is_some()
-                || a.rough
-                || self.state.shake.is_some() && !(sprite.locked || slot >= BTN_SLOT || slot == BASE_SLOT);
-            let mut painted = Draw {
-                id: if shaken { 0 } else { (slot as i64 + 1) * 2 },
-                src: sprite.filters.iter().fold(sprite.src.clone(), |source, k| {
-                    Source::Filter(Box::new(source), *k)
-                }),
-                x: (sprite.x + sprite.ox + own.0 + shift.0) as f32 + a.x + b.x,
-                y: (sprite.y + sprite.oy + own.1 + shift.1) as f32 + a.y + b.y,
-                scale: sprite.scale + a.scale + b.scale,
-                rot: (sprite.rot[2] as f32 + a.rot + b.rot).to_radians(),
-                color: 0,
-                cell: b
-                    .cell
-                    .map_or(sprite.cell, |c| (sprite.cell.0 + c.0, sprite.cell.1 + c.1)),
-                rect: a.rect.or(b.rect).or(sprite.rect),
-                blend: sprite.blend,
-                wave: sprite.wave.as_ref().and_then(|w| w.at(now)),
-            };
-            let alpha = ((sprite.color >> 24) as f32 + a.alpha + b.alpha).clamp(0.0, 255.0);
-            let color = tinted(sprite.color, std::array::from_fn(|i| a.color[i] + b.color[i]));
-            let with = |a: f32| color & 0xff_ffff | (a.round() as u32) << 24;
-            if let Some(transition) = &sprite.trans {
-                let progress =
-                    ((now.saturating_sub(transition.start)) as f32 / transition.dur.max(1) as f32).min(1.0);
-                if sprite.closing {
-                    painted.color = with(alpha * (1.0 - progress));
-                } else {
-                    if let Some(f) = &transition.from {
-                        draws.push(Draw {
-                            id: painted.id | (painted.id != 0) as i64,
-                            src: f.clone(),
-                            color: with(alpha),
-                            ..painted.clone()
-                        })
-                    }
-                    painted.color = with(alpha * progress);
-                }
-            } else {
-                painted.color = with(alpha)
-            }
-            draws.push(painted);
+            self.paint_sprite(slot, global, &mut draws);
         }
         draws.extend(flakes.map(|f| f.1));
         let end = draws.len();
@@ -245,6 +186,87 @@ impl Engine {
             let p = 1.0 - (now - s) as f32 / d.max(1) as f32;
             out.layers.push(Layer::Fill(c, (p * 256.0) as u32));
         }
+        self.change_screen(&mut out);
+        out
+    }
+
+    /// Depths and slots of the visible sprites, from back to front.
+    fn drawing_order(&self) -> Vec<(i32, i32)> {
+        let mut order: Vec<(i32, i32)> = self
+            .state
+            .sprites
+            .iter()
+            .filter(|(_, s)| s.visible)
+            .map(|(k, s)| (s.z, *k))
+            .collect();
+        order.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        order
+    }
+
+    /// `global` is how far the whole screen is shaken.
+    fn paint_sprite(&mut self, slot: i32, global: (i32, i32), draws: &mut Vec<Draw>) {
+        let now = self.state.now;
+        let own = self.state.sprites[&slot]
+            .shake
+            .clone()
+            .map_or((0, 0), |s| self.jitter(&s));
+        let sprite = &self.state.sprites[&slot];
+        let shift = if sprite.locked || slot >= BTN_SLOT || slot == BASE_SLOT {
+            (0, 0)
+        } else {
+            global
+        };
+        let (a, b) = (&sprite.act, &sprite.anim_off);
+        // Shaking is meant to be rough, and the waiting icons go from one place to the next at once.
+        let shaken = (BASE_SLOT + 1..=BASE_SLOT + 3).contains(&slot)
+            || sprite.shake.is_some()
+            || a.rough
+            || self.state.shake.is_some() && !(sprite.locked || slot >= BTN_SLOT || slot == BASE_SLOT);
+        let mut painted = Draw {
+            id: if shaken { 0 } else { (slot as i64 + 1) * 2 },
+            src: sprite.filters.iter().fold(sprite.src.clone(), |source, k| {
+                Source::Filter(Box::new(source), *k)
+            }),
+            x: (sprite.x + sprite.ox + own.0 + shift.0) as f32 + a.x + b.x,
+            y: (sprite.y + sprite.oy + own.1 + shift.1) as f32 + a.y + b.y,
+            scale: sprite.scale + a.scale + b.scale,
+            rot: (sprite.rot[2] as f32 + a.rot + b.rot).to_radians(),
+            color: 0,
+            cell: b
+                .cell
+                .map_or(sprite.cell, |c| (sprite.cell.0 + c.0, sprite.cell.1 + c.1)),
+            rect: a.rect.or(b.rect).or(sprite.rect),
+            blend: sprite.blend,
+            wave: sprite.wave.as_ref().and_then(|w| w.at(now)),
+        };
+        let alpha = ((sprite.color >> 24) as f32 + a.alpha + b.alpha).clamp(0.0, 255.0);
+        let color = tinted(sprite.color, std::array::from_fn(|i| a.color[i] + b.color[i]));
+        let with = |a: f32| color & 0xff_ffff | (a.round() as u32) << 24;
+        if let Some(transition) = &sprite.trans {
+            let progress =
+                ((now.saturating_sub(transition.start)) as f32 / transition.dur.max(1) as f32).min(1.0);
+            if sprite.closing {
+                painted.color = with(alpha * (1.0 - progress));
+            } else {
+                if let Some(f) = &transition.from {
+                    draws.push(Draw {
+                        id: painted.id | (painted.id != 0) as i64,
+                        src: f.clone(),
+                        color: with(alpha),
+                        ..painted.clone()
+                    })
+                }
+                painted.color = with(alpha * progress);
+            }
+        } else {
+            painted.color = with(alpha)
+        }
+        draws.push(painted);
+    }
+
+    /// Lays what is left of the old screen over the new one.
+    fn change_screen(&mut self, out: &mut Frame) {
+        let now = self.state.now;
         if let Some(effect) = self.effect
             && let Some(mut from) = self.from.clone()
         {
@@ -268,12 +290,11 @@ impl Engine {
                     &Source::File(format!("MASK{:02}", effect.kind - 10)),
                 ) {
                     Some(m) => Layer::Rule(from, Shared(m), left),
-                    None => return out,
+                    None => return,
                 },
                 _ => Layer::Fade(from, left),
             };
             out.layers.push(layer);
         }
-        out
     }
 }

@@ -151,7 +151,7 @@ impl Gpu {
         self.tidy();
         let key = self.hold(overlay, overlay.size, &overlay.px)?;
         let srgb = format.remove_srgb_suffix() != format;
-        let v = [
+        let values = [
             w as f32,
             h as f32,
             srgb as u32 as f32,
@@ -165,11 +165,11 @@ impl Gpu {
             0.0,
             0.0,
         ];
-        self.tell_screen(2, floats(&v));
+        self.tell_screen(2, floats(&values));
         if self.scale[3].is_none() {
             self.scale[3] = Some(self.maker.scale(3, format))
         }
-        let b = bind(
+        let bound = bind(
             &self.device,
             &self.layout,
             &self.screens[2],
@@ -178,7 +178,7 @@ impl Gpu {
         );
         let mut r = begin(enc, to, LoadOp::Load);
         r.set_pipeline(self.scale[3].as_ref().unwrap());
-        r.set_bind_group(0, &b, &[]);
+        r.set_bind_group(0, &bound, &[]);
         r.draw(0..4, 0..1);
         Ok(())
     }

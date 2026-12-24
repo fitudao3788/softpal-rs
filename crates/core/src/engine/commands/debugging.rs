@@ -20,12 +20,12 @@ impl Engine {
             2 => {
                 let [t, _] = self.args();
                 if self.debug {
-                    let s = if t == NONE {
+                    let message = if t == NONE {
                         String::new()
                     } else {
                         sjis(&self.expand(&self.text(t)))
                     };
-                    self.events.push(Event::Title(s))
+                    self.events.push(Event::Title(message))
                 }
             }
             3 => self.system.read.fill(0xff),

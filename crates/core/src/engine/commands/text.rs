@@ -17,10 +17,10 @@ impl Engine {
             1 => {
                 let [i, file, x, y] = self.args();
                 let slot = BASE_SLOT + 1 + i.clamp(0, 9);
-                if let Some(s) = self.put(slot, file, TEXT_Z - (slot - BASE_SLOT)) {
-                    if (x, y) != (NONE, NONE) {
-                        (s.x, s.y) = (x, y)
-                    }
+                if let Some(s) = self.put(slot, file, TEXT_Z - (slot - BASE_SLOT))
+                    && (x, y) != (NONE, NONE)
+                {
+                    (s.x, s.y) = (x, y)
                 }
                 self.state.queue.retain(|q| q.0 != slot);
             }

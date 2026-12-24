@@ -80,7 +80,7 @@ pub struct Wave {
 impl Wave {
     /// Phase 0..1 and the two strengths, `None` when it has died down.
     pub fn at(&self, now: u64) -> Option<[f32; 3]> {
-        let k = match self.end {
+        let strength = match self.end {
             Some((s, d)) => {
                 let t = now.saturating_sub(s);
                 if t >= d as u64 {
@@ -91,7 +91,11 @@ impl Wave {
             None => (now.saturating_sub(self.start) as f32 / self.period.max(1) as f32).min(1.0),
         };
         let phase = (now % self.period.max(1) as u64) as f32 / self.period.max(1) as f32;
-        Some([phase, self.x as f32 / 100.0 * k, self.y as f32 / 100.0 * k])
+        Some([
+            phase,
+            self.x as f32 / 100.0 * strength,
+            self.y as f32 / 100.0 * strength,
+        ])
     }
 }
 /// Displacement of `n` rows or columns, as a fraction of the other dimension.

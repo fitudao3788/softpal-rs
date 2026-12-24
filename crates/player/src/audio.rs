@@ -108,69 +108,7 @@ impl Audio {
     }
     pub fn handle(&mut self, event: Event, assets: &Assets) {
         match event {
-            Event::Play {
-                bus,
-                ch,
-                name,
-                looped,
-                fade,
-                volume,
-                pan,
-                region,
-            } => {
-                self.stop((bus, ch), fade);
-                let (Some(b), Some(t)) = (assets.get(&name), self.tracks.get_mut(&bus)) else {
-                    return;
-                };
-                self.gains.insert((bus, ch), volume);
-                self.pans.insert((bus, ch), pan);
-                let (panning, volume) = balance(pan, volume);
-                // The sample rate is in the first Vorbis header, right behind the page header.
-                let rate = b
-                    .get(40..44)
-                    .map_or(44100, |r| u32::from_le_bytes(r.try_into().unwrap()))
-                    .max(1) as f64;
-                let looped = looped.then(|| {
-                    region.map_or(kira::sound::Region::from(0.0..), |(s, e)| {
-                        (s as f64 / rate..e as f64 / rate).into()
-                    })
-                });
-                let src = Cursor::new(b.to_vec());
-                // Long music is streamed; short effects are decoded once.
-                let played = if matches!(bus, Bus::Bgm | Bus::Bgv) {
-                    StreamingSoundData::from_cursor(src)
-                        .map_err(|e| e.to_string())
-                        .and_then(|mut d| {
-                            d = d.volume(volume).panning(panning);
-                            if fade > 0 {
-                                d = d.fade_in_tween(tween(fade))
-                            }
-                            if let Some(r) = looped {
-                                d = d.loop_region(r)
-                            }
-                            t.play(d).map(Handle::Stream).map_err(|e| e.to_string())
-                        })
-                } else {
-                    StaticSoundData::from_cursor(src)
-                        .map_err(|error| error.to_string())
-                        .and_then(|mut d| {
-                            d = d.volume(volume).panning(panning);
-                            if fade > 0 {
-                                d = d.fade_in_tween(tween(fade))
-                            }
-                            if let Some(r) = looped {
-                                d = d.loop_region(r)
-                            }
-                            t.play(d).map(Handle::Static).map_err(|e| e.to_string())
-                        })
-                };
-                match played {
-                    Ok(h) => {
-                        self.playing.insert((bus, ch), h);
-                    }
-                    Err(e) => eprintln!("{name}: {e}"),
-                }
-            }
+            Event::Play { .. } => self.play(event, assets),
             Event::Stop { bus, ch, fade } => self.stop((bus, ch), fade),
             Event::Pause {
                 bus,
@@ -178,17 +116,17 @@ impl Audio {
                 paused,
                 fade,
             } => {
-                let t = tween(fade);
-                for (k, h) in self
+                let fading = tween(fade);
+                for (channel, h) in self
                     .playing
                     .iter_mut()
                     .filter(|(k, _)| k.0 == bus && (ch < 0 || k.1 == ch))
                 {
-                    let _ = k;
+                    let _ = channel;
                     if paused {
-                        each!(h, h => h.pause(t))
+                        each!(h, h => h.pause(fading))
                     } else {
-                        each!(h, h => h.resume(t))
+                        each!(h, h => h.resume(fading))
                     }
                 }
             }
@@ -231,6 +169,70 @@ impl Audio {
             _ => {}
         }
     }
+    fn play(&mut self, event: Event, assets: &Assets) {
+        let Event::Play {
+            bus,
+            ch,
+            name,
+            looped,
+            fade,
+            volume,
+            pan,
+            region,
+        } = event
+        else {
+            return;
+        };
+        self.stop((bus, ch), fade);
+        let (Some(sound), Some(track)) = (assets.get(&name), self.tracks.get_mut(&bus)) else {
+            return;
+        };
+        self.gains.insert((bus, ch), volume);
+        self.pans.insert((bus, ch), pan);
+        let (panning, volume) = balance(pan, volume);
+        // The sample rate is in the first Vorbis header, right behind the page header.
+        let rate = sound
+            .get(40..44)
+            .map_or(44100, |r| u32::from_le_bytes(r.try_into().unwrap()))
+            .max(1) as f64;
+        let looped = looped.then(|| {
+            region.map_or(kira::sound::Region::from(0.0..), |(s, e)| {
+                (s as f64 / rate..e as f64 / rate).into()
+            })
+        });
+        let src = Cursor::new(sound.to_vec());
+        // Long music is streamed; short effects are decoded once.
+        macro_rules! start {
+            ($data:ident, $handle:ident) => {
+                $data::from_cursor(src)
+                    .map_err(|e| e.to_string())
+                    .and_then(|mut data| {
+                        data = data.volume(volume).panning(panning);
+                        if fade > 0 {
+                            data = data.fade_in_tween(tween(fade))
+                        }
+                        if let Some(region) = looped {
+                            data = data.loop_region(region)
+                        }
+                        track
+                            .play(data)
+                            .map(Handle::$handle)
+                            .map_err(|e| e.to_string())
+                    })
+            };
+        }
+        let played = if matches!(bus, Bus::Bgm | Bus::Bgv) {
+            start!(StreamingSoundData, Stream)
+        } else {
+            start!(StaticSoundData, Static)
+        };
+        match played {
+            Ok(h) => {
+                self.playing.insert((bus, ch), h);
+            }
+            Err(e) => eprintln!("{name}: {e}"),
+        }
+    }
     fn movie_audio(&mut self, input: MovieInput, looped: bool) {
         let (tx, rx) = channel();
         self.pending = Some((Instant::now(), rx));
@@ -247,7 +249,6 @@ impl Audio {
             }
         });
     }
-    /// Per-frame housekeeping: starts movie sound in sync and drops finished sounds.
     /// Stops the sound of a movie that is playing, or lets it go on, along with its picture.
     pub fn hold_movie(&mut self, on: bool) {
         let Some(m) = &mut self.movie else { return };
@@ -258,6 +259,7 @@ impl Audio {
             m.resume(tween(20))
         }
     }
+    /// Per-frame housekeeping: starts movie sound in sync and drops finished sounds.
     pub fn update(&mut self) {
         if let Some((start, rx)) = &self.pending
             && let Ok(d) = rx.try_recv()

@@ -14,7 +14,9 @@ impl Engine {
         if let Some(image) = file {
             let px: Vec<u32> = image
                 .bgra
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| u32::from_le_bytes([p[0], p[1], p[2], 0]))
                 .collect();
             return self.shrink(&px, image.width as usize, image.height as usize);
@@ -23,19 +25,19 @@ impl Engine {
     }
 
     /// Box filter to the size of the thumbnails.
-    pub(super) fn shrink(&self, pixels: &[u32], pw: usize, ph: usize) -> Vec<u8> {
+    pub(super) fn shrink(&self, pixels: &[u32], from_w: usize, from_h: usize) -> Vec<u8> {
         let (w, h) = (self.state.thumb.0 as usize, self.state.thumb.1 as usize);
         let mut bytes = Vec::with_capacity(w * h * 4);
         for y in 0..h {
             for x in 0..w {
-                let x0 = (x * pw / w).min(pw - 1);
-                let x1 = ((x + 1) * pw / w).max(x0 + 1);
-                let y0 = (y * ph / h).min(ph - 1);
-                let y1 = ((y + 1) * ph / h).max(y0 + 1);
+                let x0 = (x * from_w / w).min(from_w - 1);
+                let x1 = ((x + 1) * from_w / w).max(x0 + 1);
+                let y0 = (y * from_h / h).min(from_h - 1);
+                let y1 = ((y + 1) * from_h / h).max(y0 + 1);
                 let (mut s, mut n) = ([0u32; 3], 0);
                 for sy in y0..y1 {
                     for sx in x0..x1 {
-                        let p = pixels[sy * pw + sx];
+                        let p = pixels[sy * from_w + sx];
                         for (c, s) in s.iter_mut().enumerate() {
                             *s += p >> (8 * c) & 255
                         }

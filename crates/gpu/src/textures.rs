@@ -187,9 +187,9 @@ impl Gpu {
     pub(super) fn glyphs(&mut self, frame: &Frame) -> Result<(), String> {
         for again in [false, true] {
             if again {
-                let a = &mut self.atlas;
-                a.map.clear();
-                (a.x, a.y, a.row) = (0, 0, 0)
+                let atlas = &mut self.atlas;
+                atlas.map.clear();
+                (atlas.x, atlas.y, atlas.row) = (0, 0, 0)
             }
             let all = frame
                 .layers
@@ -215,16 +215,16 @@ impl Gpu {
             return true;
         }
         let (w, h) = (mask.w as u32, mask.h as u32);
-        let a = &mut self.atlas;
-        if a.x + w > ATLAS {
-            (a.x, a.y, a.row) = (0, a.y + a.row, 0)
+        let atlas = &mut self.atlas;
+        if atlas.x + w > ATLAS {
+            (atlas.x, atlas.y, atlas.row) = (0, atlas.y + atlas.row, 0)
         }
-        if w > ATLAS || a.y + h > ATLAS {
+        if w > ATLAS || atlas.y + h > ATLAS {
             return false;
         }
-        let at = (a.x, a.y);
-        (a.x, a.row) = (a.x + w, a.row.max(h));
-        a.map.insert(key, (Arc::downgrade(&mask.0), at.0, at.1));
+        let at = (atlas.x, atlas.y);
+        (atlas.x, atlas.row) = (atlas.x + w, atlas.row.max(h));
+        atlas.map.insert(key, (Arc::downgrade(&mask.0), at.0, at.1));
         self.upload(&self.atlas.tex, at, (w, h), 1, &mask.alpha);
         true
     }

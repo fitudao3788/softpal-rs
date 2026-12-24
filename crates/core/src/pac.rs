@@ -68,7 +68,7 @@ fn parse_index(bytes: &[u8]) -> io::Result<HashMap<String, (usize, usize)>> {
         .and_then(|l| bytes.get(TABLE..TABLE.checked_add(l)?))
         .ok_or_else(|| bad("truncated index"))?;
     let mut index = HashMap::with_capacity(n);
-    for e in table.chunks_exact(ENTRY) {
+    for e in table.as_chunks::<ENTRY>().0 {
         let end = e[..32].iter().position(|&c| c == 0).unwrap_or(32);
         let name = encoding_rs::SHIFT_JIS.decode(&e[..end]).0.to_ascii_uppercase();
         let size = u32_at(e, 32).unwrap() as usize;

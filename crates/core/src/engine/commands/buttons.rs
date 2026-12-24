@@ -95,8 +95,8 @@ impl Engine {
                 let sprite = self.state.sprites.get_mut(&slot).unwrap();
                 // Outside of the window it stays where it is.
                 if (if vertical == 0 { mouse.0 } else { mouse.1 }) == -1 {
-                    let v = if vertical == 0 { sprite.ox } else { sprite.oy };
-                    return self.ret(v);
+                    let value = if vertical == 0 { sprite.ox } else { sprite.oy };
+                    return self.ret(value);
                 }
                 let v = if vertical == 0 {
                     mouse.0 - w / 2 - sprite.x

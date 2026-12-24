@@ -31,14 +31,14 @@ pub(super) fn options() -> Result<Options, String> {
             Some("--fullscreen") => fullscreen = true,
             Some("--debug") => debug = true,
             Some("--size") => {
-                let s = args
+                let size = args
                     .next()
                     .and_then(|v| {
                         let (w, h) = v.to_str()?.split_once('x')?;
                         Some((w.parse().ok()?, h.parse().ok()?))
                     })
                     .ok_or("--size には 1280x720 のような大きさが必要です")?;
-                force_size(s.0, s.1);
+                force_size(size.0, size.1);
             }
             Some("--gpu") => {
                 gpu = Some(Choice::parse(

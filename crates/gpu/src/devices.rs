@@ -66,9 +66,9 @@ pub(super) fn connect(adapter: &Adapter, trouble: &Trouble) -> Result<(Device, Q
         ..Default::default()
     }))
     .map_err(|e| e.to_string())?;
-    let t = trouble.clone();
+    let noted = trouble.clone();
     device.on_uncaptured_error(Arc::new(move |e: Error| {
-        t.lock().unwrap().get_or_insert(e.to_string());
+        noted.lock().unwrap().get_or_insert(e.to_string());
     }));
     let t = trouble.clone();
     device.set_device_lost_callback(move |r, m| {

@@ -46,7 +46,9 @@ fn known(c: u8, f: u8) -> Option<(u8, &'static str)> {
 pub fn check(dir: &Path) -> R {
     let assets = Assets::open(dir)?;
     let tables = Tables::load(&assets)?;
-    let (mut uses, mut odd): (BTreeMap<(u8, u8), (u32, usize)>, _) = (BTreeMap::new(), 0);
+    // How often each command is used, and where first.
+    let mut uses = BTreeMap::<(u8, u8), (u32, usize)>::new();
+    let mut odd = 0;
     walk(&tables.code, 3, usize::MAX, |i, op, args| match op {
         Some(0x17) => {
             let e = uses
