@@ -5,6 +5,7 @@ impl Engine {
     pub(super) fn sprite_command(&mut self, function: u8) {
         let now = self.state.now;
         match function {
+            // sp_set
             2 => {
                 let [file, i, px, py] = self.args();
                 if !(0..128).contains(&i) {
@@ -20,10 +21,12 @@ impl Engine {
                     (s.x, s.y) = (Self::pos_x(px, w), Self::pos_y(py, h))
                 }
             }
+            // sp_set_ex
             3 => {
                 let a = self.args();
                 self.sprite_ex(a)
             }
+            // sp_set_pos
             4 => {
                 let [i, p] = self.args();
                 let Some(s) = self.state.sprites.get(&i) else {
@@ -34,6 +37,7 @@ impl Engine {
                     (s.x, s.y) = (Self::pos_x(p, w), height() as i32 - h)
                 }
             }
+            // sp_cls
             5 => {
                 let [i] = self.args();
                 if i == -1 {
@@ -42,16 +46,19 @@ impl Engine {
                     self.remove(i)
                 }
             }
+            // sp_cls_ex
             0xb => {
                 let [i, n] = self.args();
                 (i.max(0)..i.saturating_add(n).min(128)).for_each(|i| self.remove(i))
             }
+            // sp_set_alpha
             6 => {
                 let [i, a] = self.args();
                 if let Some(s) = self.target(i) {
                     s.color = s.color & 0xff_ffff | (a.clamp(0, 255) as u32) << 24
                 }
             }
+            // set_priority
             7 => {
                 let [n] = self.args();
                 self.state.priority += n * 134
@@ -65,12 +72,14 @@ impl Engine {
                 let id = id.map(|i| i.0);
                 self.ret(id.unwrap_or(-1))
             }
+            // sp_set_center
             9 => {
                 let [i, x, y] = self.args();
                 if let Some(s) = self.target(i) {
                     s.center = (x, y)
                 }
             }
+            // set_filter
             0xc => {
                 let [i, m] = self.args();
                 let m = if (0..13).contains(&m) { m as u8 } else { 0 };
@@ -85,12 +94,14 @@ impl Engine {
                     }
                 }
             }
+            // face_init
             0x13 => {
                 let [n, i, x, y, layer] = self.args();
                 if let Some(v) = self.state.faces.get_mut(n as usize) {
                     *v = [i, layer * -134, x, y]
                 }
             }
+            // face_set
             0x14 => {
                 let [file, n, dx, dy] = self.args();
                 let Some(&[i, dz, cx, by]) = self.state.faces.get(n as usize) else {
@@ -121,6 +132,7 @@ impl Engine {
                     self.remove(i)
                 }
             }
+            // sp_copy_image
             0x33 => {
                 let [i] = self.args();
                 match self.state.sprites.get(&i) {
@@ -132,6 +144,7 @@ impl Engine {
                     }
                 }
             }
+            // sp_transition
             0x34 => {
                 let [i, _, d] = self.args();
                 let from = self.state.copies.remove(&i);
@@ -146,6 +159,7 @@ impl Engine {
                     self.flush();
                 }
             }
+            // get_backbuffer
             0x36 => {
                 let [i] = self.args();
                 if self.fast() {
@@ -158,6 +172,7 @@ impl Engine {
                     s.src = Source::Shot(self.state.shots)
                 }
             }
+            // sp_cls_transition
             0xd => {
                 let [i, _, d] = self.args();
                 if self.skipping() || !self.effects() {
@@ -172,12 +187,14 @@ impl Engine {
                     s.closing = true
                 }
             }
+            // sp_set_pos_ex
             0xe => {
                 let [i, x, y, z] = self.args();
                 if let Some(s) = self.state.sprites.get_mut(&i) {
                     (s.x, s.y, s.depth) = (x, y, z)
                 }
             }
+            // sp_set_rect_pos
             0xf => {
                 let [i, x, y] = self.args();
                 if let Some(s) = self.state.sprites.get_mut(&i) {
@@ -191,74 +208,33 @@ impl Engine {
                     s.blend = m + 1
                 }
             }
+            // sp_set_scale
             0x11 => {
                 let [i, v] = self.args();
                 if let Some(s) = self.target(i) {
                     s.scale = v as f32 / 100.0
                 }
             }
+            // sp_set_rotate
             0x12 => {
                 let [i, x, y, z] = self.args();
                 if let Some(s) = self.target(i) {
                     s.rot = [x, y, z]
                 }
             }
+            // sprite
             0x16 => {
                 let [i, text, x, y, z] = self.args();
-                let expanded = self.expand(&self.text(text));
-                let (head, t) = label_header(&expanded);
-                let size = head[0].map_or(self.state.font_size, |v| v as i32).clamp(6, 200);
-                let Some((_, w, h)) = self
-                    .assets
-                    .font(self.state.font_type)
-                    .map(|f| crate::font::label(&f, t, size))
-                else {
-                    return;
-                };
-                if t.is_empty() {
-                    return;
-                }
-                let ink = self.ink();
-                let label = Source::Text {
-                    text: t.to_vec(),
-                    size: size as u32,
-                    color: ink.fg,
-                    edge: ink.edge,
-                    effect: ink.effect,
-                    font: self.state.font_type,
-                    width: w as u32,
-                    height: h as u32,
-                };
-                let draw_on = |src, dx, dy| Op {
-                    kind: OpKind::Copy,
-                    src,
-                    dx,
-                    dy,
-                    w,
-                    h,
-                    sx: 0,
-                    sy: 0,
-                };
-                if let Some(s) = self.state.sprites.get_mut(&i) {
-                    let base = std::mem::replace(&mut s.src, Source::Solid(1, 1, 0));
-                    s.src = push_op(base, draw_on(label, x, y));
-                } else {
-                    let src = match head[1] {
-                        Some(c) => push_op(Source::Solid(w as u32, h as u32, c), draw_on(label, 0, 0)),
-                        None => label,
-                    };
-                    let mut s = Sprite::new(src, 0, SPRITE_Z + self.state.priority - i);
-                    (s.x, s.y, s.depth) = (x, y, z);
-                    self.state.sprites.insert(i, s);
-                    self.state.queue.push((i, true));
-                }
+                self.text_sprite(i, text, (x, y, z))
             }
+            // sp_set_rect
             0x18 => {
                 let [i, x, y, w, h] = self.args();
                 if let Some(s) = self.state.sprites.get_mut(&i) {
                     s.rect = Some([x, y, x + w, y + h])
                 }
             }
+            // sp_set_pos_move
             0x19 => {
                 let [i, x, y, z] = self.args();
                 if let Some(s) = self.target(i) {
@@ -267,6 +243,7 @@ impl Engine {
                     s.depth += z
                 }
             }
+            // sp_get_alpha
             0x1a => {
                 let [i] = self.args();
                 let v = self.target(i).map_or(-1, |s| (s.color >> 24) as i32);
@@ -301,6 +278,7 @@ impl Engine {
                     .map_or(-1, |s| if function == 0x1d { s.0 } else { s.1 });
                 self.ret(v)
             }
+            // sp_mix_file_to_sprite, sp_bitblt, sp_set_mask, sp_bitblt_file
             0x1f | 0x26 | 0x37 | 0x38 => {
                 let [i, dx, dy, w, h, src, sx, sy, slot] = self.args();
                 let kind = match function {
@@ -331,6 +309,7 @@ impl Engine {
                 let v = self.state.sprites.get(&i).map_or(0, |s| s.user);
                 self.ret(v)
             }
+            // sp_set_child
             0x31 => {
                 let [parent, child, x, y, slot] = self.args();
                 let Ok(slot) = usize::try_from(slot) else { return };
@@ -361,6 +340,7 @@ impl Engine {
                 let o = &mut self.state.sprites.get_mut(&parent).unwrap().ops[slot];
                 (o[0], o[1]) = (o[0] | persist::CHILD, child);
             }
+            // sp_create
             0x20 => {
                 let [i, file, x, y, w, h] = self.args();
                 self.remove(i);
@@ -383,12 +363,14 @@ impl Engine {
                 let v = self.target(i).map_or(-1, |s| (s.scale * 100.0) as i32);
                 self.ret(v)
             }
+            // sp_set_color
             0x25 => {
                 let [i, col] = self.args();
                 if let Some(s) = self.target(i) {
                     s.color = s.color & 0xff00_0000 | col as u32 & 0xff_ffff
                 }
             }
+            // sp_set_shake
             0x27 => {
                 let [i, kind, amp, dur] = self.args();
                 if dur > 0 && (!self.effects() || self.skipping()) {
@@ -403,6 +385,7 @@ impl Engine {
                     })
                 }
             }
+            // sp_paint
             0x28 => {
                 let [i, col, x, y, w, h] = self.args();
                 if let Some(s) = self.state.sprites.get_mut(&i) {
@@ -422,23 +405,27 @@ impl Engine {
                     );
                 }
             }
+            // sp_lock, sp_unlock
             0x2c | 0x2d => {
                 let [i] = self.args();
                 if let Some(s) = self.state.sprites.get_mut(&i) {
                     s.locked = function == 0x2c
                 }
             }
+            // sp_show, sp_hide
             0x2e | 0x2f => {
                 let [i] = self.args();
                 if self.state.sprites.contains_key(&i) {
                     self.state.queue.push((i, function == 0x2e))
                 }
             }
+            // is_sp
             0x30 => {
                 let [i] = self.args();
                 let v = self.state.sprites.contains_key(&i) as i32;
                 self.ret(v)
             }
+            // sp_set_transition
             0x32 => {
                 let [file, i, _, d] = self.args();
                 self.mark(file);
@@ -455,10 +442,12 @@ impl Engine {
                     });
                 }
             }
+            // sp_set_anime
             0x39 => {
                 let [i, file, defer] = self.args();
                 self.set_anim(i, file, defer != 0)
             }
+            // sp_get_color
             0x15 => {
                 let [i] = self.args();
                 let v = self.target(i).map_or(-1, |s| (s.color & 0xff_ffff) as i32);
@@ -472,6 +461,7 @@ impl Engine {
                     .unwrap_or(-1);
                 self.ret(v)
             }
+            // sp_anime_clear
             0x21 => {
                 let [i] = self.args();
                 if let Some(s) = self.target(i) {
@@ -487,9 +477,11 @@ impl Engine {
                     self.put(i, file, SPRITE_Z + self.state.priority - i);
                 }
             }
+            // sp_load_wait
             0x2a => {
                 let _ = self.args::<1>();
             }
+            // sp_draw
             0x2b => {
                 let [i] = self.args();
                 if let Some(s) = self.state.sprites.get_mut(&i) {
@@ -497,10 +489,62 @@ impl Engine {
                     self.state.queue.retain(|q| q.0 != i)
                 }
             }
+            // set_aspect_position_type
             0x35 => {
                 let _ = self.args::<2>();
             } // only matters for windows of another shape
             _ => self.unknown_command(3, function),
+        }
+    }
+
+    /// Writes a text onto a sprite, or makes a new sprite of it.
+    fn text_sprite(&mut self, i: i32, text: i32, (x, y, z): (i32, i32, i32)) {
+        let expanded = self.expand(&self.text(text));
+        let (head, t) = label_header(&expanded);
+        let size = head[0].map_or(self.state.font_size, |v| v as i32).clamp(6, 200);
+        let Some((_, w, h)) = self
+            .assets
+            .font(self.state.font_type)
+            .map(|f| crate::font::label(&f, t, size))
+        else {
+            return;
+        };
+        if t.is_empty() {
+            return;
+        }
+        let ink = self.ink();
+        let label = Source::Text {
+            text: t.to_vec(),
+            size: size as u32,
+            color: ink.fg,
+            edge: ink.edge,
+            effect: ink.effect,
+            font: self.state.font_type,
+            width: w as u32,
+            height: h as u32,
+        };
+        let draw_on = |src, dx, dy| Op {
+            kind: OpKind::Copy,
+            src,
+            dx,
+            dy,
+            w,
+            h,
+            sx: 0,
+            sy: 0,
+        };
+        if let Some(s) = self.state.sprites.get_mut(&i) {
+            let base = std::mem::replace(&mut s.src, Source::Solid(1, 1, 0));
+            s.src = push_op(base, draw_on(label, x, y));
+        } else {
+            let src = match head[1] {
+                Some(c) => push_op(Source::Solid(w as u32, h as u32, c), draw_on(label, 0, 0)),
+                None => label,
+            };
+            let mut s = Sprite::new(src, 0, SPRITE_Z + self.state.priority - i);
+            (s.x, s.y, s.depth) = (x, y, z);
+            self.state.sprites.insert(i, s);
+            self.state.queue.push((i, true));
         }
     }
 }

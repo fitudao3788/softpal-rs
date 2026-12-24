@@ -1,7 +1,7 @@
 //! Checks the pictures between two steps.
 use super::*;
 
-/// Checks the pictures between two steps.
+/// What was found so far.
 #[derive(Default)]
 pub(super) struct Moved {
     pub(super) steps: u32,

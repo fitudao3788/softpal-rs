@@ -227,6 +227,39 @@ impl Engine {
         state.save_text = get_str(&save.text).to_vec();
         state.after = (save.after != u32::MAX).then(|| self.tables.label_id(save.after));
 
+        self.restore_script(save);
+        self.restore_buttons(save);
+        self.state.select.copy_from_slice(&save.select[..4]);
+        self.state.select_proc = std::array::from_fn(|i| {
+            if save.select[4 + i] == 0 {
+                0
+            } else {
+                self.tables.label_id(save.select[4 + i] as u32)
+            }
+        });
+        if save.thread[0] != 0 {
+            self.state.thread = Some((self.tables.label_id(save.thread[3]), save.thread[1] != 0))
+        }
+        self.restore_effects(save, now);
+        self.restore_player(&save.player);
+
+        self.restore_sprites(save, now);
+        self.restore_mixes(save);
+        self.restore_sound(save);
+
+        self.restore_history(save);
+        self.restore_window(save);
+        self.state.action_cur = save.action as usize % 8;
+        for (d, a) in self.state.actions.iter_mut().zip(&save.actions) {
+            if let Some(b) = a {
+                *d = Self::restore_action(b, now)
+            }
+        }
+    }
+
+    /// Where the script was, with its variables and texts.
+    fn restore_script(&mut self, save: &SaveFile) {
+        let state = &mut self.state;
         let vm = &mut state.vm;
         vm.restore(&save.globals, &save.stack, &save.args, save.base, save.arg_top);
         (vm.pc, vm.sp) = (save.pc as usize / 4, save.sp as usize);
@@ -251,7 +284,9 @@ impl Engine {
             *d = get_str(b).to_vec()
         }
         state.priority = save.base_priority;
+    }
 
+    fn restore_buttons(&mut self, save: &SaveFile) {
         for (g, saved) in save.groups.iter().enumerate().filter(|g| g.1.active != 0) {
             let mut group = Group {
                 active: true,
@@ -293,17 +328,10 @@ impl Engine {
             }
             self.state.groups[g] = group;
         }
-        self.state.select.copy_from_slice(&save.select[..4]);
-        self.state.select_proc = std::array::from_fn(|i| {
-            if save.select[4 + i] == 0 {
-                0
-            } else {
-                self.tables.label_id(save.select[4 + i] as u32)
-            }
-        });
-        if save.thread[0] != 0 {
-            self.state.thread = Some((self.tables.label_id(save.thread[3]), save.thread[1] != 0))
-        }
+    }
+
+    /// Shaking, weather and waves of the whole screen.
+    fn restore_effects(&mut self, save: &SaveFile, now: u64) {
         self.state.shake = save.effects[0].map(|a| Shake {
             kind: a[0],
             amp: a[1],
@@ -325,8 +353,9 @@ impl Engine {
                 },
             )
         });
-        self.restore_player(&save.player);
+    }
 
+    fn restore_sprites(&mut self, save: &SaveFile, now: u64) {
         self.state.faces = save.faces;
         for (i, stored) in save.sprites.iter().enumerate() {
             let (Some(d), i) = (stored, i as i32) else {
@@ -399,6 +428,10 @@ impl Engine {
             });
             self.state.sprites.insert(i, s);
         }
+    }
+
+    /// Sprites that belong to others or are painted on them. All sprites have to be there already.
+    fn restore_mixes(&mut self, save: &SaveFile) {
         for (i, d) in save.sprites.iter().enumerate() {
             let Some(d) = d.as_ref().filter(|d| d.flags & FLAG_MIX != 0) else {
                 continue;
@@ -437,8 +470,9 @@ impl Engine {
                 }
             }
         }
-        self.restore_sound(save);
+    }
 
+    fn restore_history(&mut self, save: &SaveFile) {
         self.history = save
             .history
             .chunks_exact(save::HISTORY_ENTRY)
@@ -450,7 +484,10 @@ impl Engine {
             })
             .rev()
             .collect();
+    }
 
+    /// The text box with its background and icons.
+    fn restore_window(&mut self, save: &SaveFile) {
         let w = &save.window;
         if w.on != 0 {
             let rect = &w.rect;
@@ -509,12 +546,6 @@ impl Engine {
                 {
                     sprite.visible = false
                 }
-            }
-        }
-        self.state.action_cur = save.action as usize % 8;
-        for (d, a) in self.state.actions.iter_mut().zip(&save.actions) {
-            if let Some(b) = a {
-                *d = Self::restore_action(b, now)
             }
         }
     }

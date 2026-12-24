@@ -131,3 +131,60 @@ impl Maker {
         )
     }
 }
+
+/// What every shader gets: the measures of the screen and two pictures.
+pub(super) fn bind_layout(device: &Device) -> BindGroupLayout {
+    let tex = |binding| BindGroupLayoutEntry {
+        binding,
+        visibility: ShaderStages::FRAGMENT,
+        count: None,
+        ty: BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: false },
+            view_dimension: TextureViewDimension::D2,
+            multisampled: false,
+        },
+    };
+    device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: None,
+        entries: &[
+            BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
+                count: None,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+            },
+            tex(1),
+            tex(2),
+        ],
+    })
+}
+
+type Named = (Pipe, RenderPipeline);
+
+/// Makes what every picture needs at once, and the rest in the background.
+pub(super) fn first_pipelines(maker: &Maker) -> (HashMap<Pipe, RenderPipeline>, Receiver<Named>) {
+    let pipes = [Pipe::Straight(0), Pipe::Glyph]
+        .map(|p| (p, maker.scene(p)))
+        .into();
+    let (send, coming) = channel();
+    let m = maker.clone();
+    std::thread::spawn(move || {
+        for pipe in [
+            Pipe::Plain,
+            Pipe::Turned(0),
+            Pipe::Rule,
+            Pipe::Straight(2),
+            Pipe::Mosaic,
+            Pipe::Ripple,
+        ] {
+            if send.send((pipe, m.scene(pipe))).is_err() {
+                return;
+            }
+        }
+    });
+    (pipes, coming)
+}

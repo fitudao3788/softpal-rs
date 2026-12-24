@@ -47,3 +47,36 @@ pub fn list() -> Vec<String> {
         a.1.iter().map(|a| short(&a.get_info().name)).collect()
     })
 }
+
+/// Opens the card. What goes wrong later is noted in `trouble`.
+pub(super) fn connect(adapter: &Adapter, trouble: &Trouble) -> Result<(Device, Queue), String> {
+    let max = adapter.limits().max_texture_dimension_2d;
+    if max < width().max(height()).max(ATLAS) {
+        return Err(format!("GPUが扱える画像の大きさ({max})が足りません"));
+    }
+    let limits = Limits {
+        max_texture_dimension_2d: max,
+        ..Limits::downlevel_webgl2_defaults()
+    }
+    .using_alignment(adapter.limits());
+    let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
+        required_features: adapter.features() & Features::MAPPABLE_PRIMARY_BUFFERS,
+        required_limits: limits,
+        memory_hints: MemoryHints::MemoryUsage,
+        ..Default::default()
+    }))
+    .map_err(|e| e.to_string())?;
+    let t = trouble.clone();
+    device.on_uncaptured_error(Arc::new(move |e: Error| {
+        t.lock().unwrap().get_or_insert(e.to_string());
+    }));
+    let t = trouble.clone();
+    device.set_device_lost_callback(move |r, m| {
+        if r != DeviceLostReason::Destroyed {
+            t.lock()
+                .unwrap()
+                .get_or_insert(format!("GPUとの接続が切れました: {m}"));
+        }
+    });
+    Ok((device, queue))
+}

@@ -1,8 +1,23 @@
-//! Headless execution of a game with scripted input: `run <game> [--ms N] [--step N] [--trace] [--shots DIR]
-//! [--save DIR] [--do MS:ACTION]... [--every MS:ACTION]... [--lazy] [--events]`; ACTION = click,X,Y | move,X,Y | ctrl | right | shot | status | load,N | save,N | pick,SEED |
-//! dump,PAGE | view,PAGE | poke,REGION,INDEX,VALUE | hold,BIT | type,TEXT. `--between N`
-//! also makes N pictures between two steps and checks them, `--gpu NAME`
-//! paints everything with a graphics card too (`-` for the first one) and compares; `--big WxH` captures enlarged with both scalers. `--hash FILE` lists the frames. `--debug` turns on the debug functions of the script, `--size WxH` sets the screen size.
+//! Plays a game without a window: `run <game> [options]`.
+//!
+//! * `--ms N`, `--step N`: how long, and how much time passes with each step
+//! * `--size WxH`: size of the game's screen
+//! * `--save DIR`, `--shots DIR`: where saves and pictures go
+//! * `--do MS:ACTION`, `--every MS:ACTION`: input at a time, or again and again
+//! * `--trace`, `--trace-from MS`: lists the system calls
+//! * `--events`: lists sounds and other requests to the player
+//! * `--hash FILE`: lists a hash of every picture
+//! * `--lazy`: draws only what is captured
+//! * `--debug`: turns on the debug functions of the script
+//! * `--gpu NAME`: paints with a graphics card too and compares (`-` for the first one)
+//! * `--big WxH`: captures enlarged with both scalers (needs `--gpu`)
+//! * `--between N`: also makes and checks N pictures between two steps
+//!
+//! Actions:
+//! * mouse: `click[,X,Y]` `press,X,Y` `release` `move,X,Y` `right` `wheel,N`
+//! * keys: `key,BIT` `hold,BIT` `ctrl` `enter` `down` `type,TEXT`
+//! * game: `pick[,SEED]` `skip` `load,N` `save,N` `screen,ON` `poke,REGION,INDEX,VALUE`
+//! * output: `shot` `status` `sprites` `buttons` `dump,PAGE` `view,PAGE`
 use softpal_core::tween::Motion;
 use softpal_core::{
     engine::{Engine, Event, Input},
@@ -10,7 +25,12 @@ use softpal_core::{
     scene::{height, width},
 };
 use softpal_gpu::{Gpu, Scaler};
-use std::{path::Path, time::Instant};
+use std::{
+    fs::File,
+    io::{BufWriter, Write},
+    path::Path,
+    time::Instant,
+};
 
 mod between;
 mod compare;
@@ -38,174 +58,271 @@ fn write_png_of(path: &Path, px: &[u32], (w, h): (u32, u32)) -> Result<(), Strin
 
 const SHARP: f32 = 0.8;
 
-pub fn run(game: &str, args: &[String]) -> Result<(), String> {
-    let (mut ms, mut step, mut trace, mut shots, mut save) = (
-        10_000u64,
-        16u64,
-        None,
-        "shots".to_string(),
-        std::env::temp_dir()
-            .join("softpal-headless")
-            .display()
-            .to_string(),
-    );
-    let (mut todo, mut every, mut events, mut lazy, mut debug) = (vec![], vec![], false, false, false);
-    let (mut gpu, mut big): (Option<Compare>, Option<(u32, u32)>) = (None, None);
-    let mut hash: Option<std::io::BufWriter<std::fs::File>> = None;
-    let mut between = 0u32;
-    let mut it = args.iter();
-    while let Some(arg) = it.next() {
-        let mut value = || it.next().cloned().ok_or(format!("{arg} needs a value"));
-        let act = |s: String| {
-            s.split_once(':')
-                .and_then(|(t, a)| Some((t.parse::<u64>().ok()?, a.to_string())))
-                .ok_or(format!("bad action {s}"))
+/// What the command line asks for.
+struct Options {
+    ms: u64,
+    step: u64,
+    /// Lists the system calls from this time on.
+    trace: Option<u64>,
+    events: bool,
+    lazy: bool,
+    debug: bool,
+    hashes: Option<BufWriter<File>>,
+    gpu: Option<Compare>,
+    big: Option<(u32, u32)>,
+    between: u32,
+    shots: String,
+    save: String,
+    /// Actions at a time, and actions that repeat after it.
+    todo: Vec<(u64, String)>,
+    every: Vec<(u64, String)>,
+}
+
+fn parse_size(text: &str) -> Option<(u32, u32)> {
+    let (w, h) = text.split_once('x')?;
+    Some((w.parse().ok()?, h.parse().ok()?))
+}
+
+fn parse_action(text: &str) -> Result<(u64, String), String> {
+    text.split_once(':')
+        .and_then(|(at, action)| Some((at.parse().ok()?, action.to_string())))
+        .ok_or(format!("bad action {text}"))
+}
+
+impl Options {
+    fn parse(args: &[String]) -> Result<Self, String> {
+        let mut options = Self {
+            ms: 10_000,
+            step: 16,
+            trace: None,
+            events: false,
+            lazy: false,
+            debug: false,
+            hashes: None,
+            gpu: None,
+            big: None,
+            between: 0,
+            shots: "shots".into(),
+            save: std::env::temp_dir()
+                .join("softpal-headless")
+                .display()
+                .to_string(),
+            todo: vec![],
+            every: vec![],
         };
-        match arg.as_str() {
-            "--ms" => ms = value()?.parse().map_err(|_| "bad --ms")?,
-            "--step" => step = value()?.parse::<u64>().map_err(|_| "bad --step")?.max(1),
-            "--trace" => trace = Some(0),
-            "--trace-from" => trace = Some(value()?.parse().map_err(|_| "bad --trace-from")?),
-            "--events" => events = true,
-            "--lazy" => lazy = true,
-            "--hash" => {
-                hash = Some(std::io::BufWriter::new(
-                    std::fs::File::create(value()?).map_err(|e| e.to_string())?,
-                ))
+        let mut it = args.iter();
+        while let Some(arg) = it.next() {
+            let mut value = || it.next().cloned().ok_or(format!("{arg} needs a value"));
+            match arg.as_str() {
+                "--ms" => options.ms = value()?.parse().map_err(|_| "bad --ms")?,
+                "--step" => options.step = value()?.parse::<u64>().map_err(|_| "bad --step")?.max(1),
+                "--trace" => options.trace = Some(0),
+                "--trace-from" => options.trace = Some(value()?.parse().map_err(|_| "bad --trace-from")?),
+                "--events" => options.events = true,
+                "--lazy" => options.lazy = true,
+                "--hash" => {
+                    options.hashes = Some(BufWriter::new(File::create(value()?).map_err(|e| e.to_string())?))
+                }
+                "--gpu" => {
+                    let n = value()?;
+                    options.gpu = Some(Compare::new(Some(n.as_str()).filter(|n| *n != "-"))?)
+                }
+                "--between" => options.between = value()?.parse().map_err(|_| "bad --between")?,
+                "--big" => options.big = Some(parse_size(&value()?).ok_or("bad --big")?),
+                "--debug" => options.debug = true,
+                "--size" => {
+                    let (w, h) = parse_size(&value()?).ok_or("bad --size")?;
+                    softpal_core::engine::force_size(w, h)
+                }
+                "--shots" => options.shots = value()?,
+                "--save" => options.save = value()?,
+                "--do" => options.todo.push(parse_action(&value()?)?),
+                "--every" => options.every.push(parse_action(&value()?)?),
+                _ => return Err(format!("unknown option {arg}")),
             }
-            "--gpu" => {
-                let n = value()?;
-                gpu = Some(Compare::new(Some(n.as_str()).filter(|n| *n != "-"))?)
-            }
-            "--between" => between = value()?.parse().map_err(|_| "bad --between")?,
-            "--big" => {
-                let s = value()?;
-                big = Some(
-                    s.split_once('x')
-                        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
-                        .ok_or("bad --big")?,
-                )
-            }
-            "--debug" => debug = true,
-            "--size" => {
-                let s = value()?;
-                let (w, h) = s
-                    .split_once('x')
-                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
-                    .ok_or("bad --size")?;
-                softpal_core::engine::force_size(w, h)
-            }
-            "--shots" => shots = value()?,
-            "--save" => save = value()?,
-            "--do" => todo.push(act(value()?)?),
-            "--every" => every.push(act(value()?)?),
-            _ => return Err(format!("unknown option {arg}")),
         }
+        Ok(options)
     }
-    let t0 = Instant::now();
-    let mut engine = Engine::new(Path::new(game), Path::new(&save))?;
-    engine.debug = debug;
-    println!("startup {:.1} ms", t0.elapsed().as_secs_f64() * 1e3);
-    let mut frame = vec![0u32; (width() * height()) as usize];
-    let (mut mouse, mut ticks, mut draws) = ((0, 0), vec![], vec![]);
-    let (mut motion, mut before, mut moved) = (Motion::default(), engine.frame(), Moved::default());
-    let (mut t, mut picks, mut down) = (0, 0u64, false);
-    while t < ms && !engine.finished() {
-        let mut acts: Vec<String> = todo
+
+    /// The actions between the step before and this one.
+    fn actions(&self, now: u64) -> Vec<String> {
+        let mut acts: Vec<String> = self
+            .todo
             .iter()
-            .filter(|a| a.0 / step == t / step)
+            .filter(|a| a.0 / self.step == now / self.step)
             .map(|a| a.1.clone())
             .collect();
         acts.extend(
-            every
+            self.every
                 .iter()
-                .filter(|a| t > 0 && t / a.0 != (t - step.min(t)) / a.0)
+                .filter(|a| now > 0 && now / a.0 != (now - self.step.min(now)) / a.0)
                 .map(|a| a.1.clone()),
         );
-        let mut i = Input::default();
+        acts
+    }
+}
+
+/// Plays the game by the actions of the command line.
+#[derive(Default)]
+struct Player {
+    mouse: (i32, i32),
+    down: bool,
+    picks: u64,
+}
+
+impl Player {
+    /// Does what concerns the game and gives back what has to wait for its picture.
+    fn act(
+        &mut self,
+        engine: &mut Engine,
+        now: u64,
+        actions: &[String],
+        input: &mut Input,
+    ) -> Result<Vec<String>, String> {
         let mut after = vec![];
-        for action in &acts {
+        for action in actions {
             let p: Vec<&str> = action.split(',').collect();
             let number = |k: usize| p.get(k).and_then(|v| v.parse().ok()).unwrap_or(0);
             match p[0] {
                 "click" => {
                     if p.len() > 2 {
-                        mouse = (number(1), number(2))
+                        self.mouse = (number(1), number(2))
                     }
-                    i.click = true
+                    input.click = true
                 }
                 // Picks a pseudo-random choice; the argument selects the sequence.
                 "pick" => {
                     let choices = engine.choice_positions();
                     if !choices.is_empty() {
-                        picks += 1;
-                        let r = (picks + number(1) as u64 * 7919).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 33;
+                        self.picks += 1;
+                        let r =
+                            (self.picks + number(1) as u64 * 7919).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 33;
                         let k = r as usize % choices.len();
-                        println!("{t:>8} pick {k} of {}", choices.len());
-                        (mouse, i.click) = ((choices[k].0 + 8, choices[k].1 + 8), true);
+                        println!("{now:>8} pick {k} of {}", choices.len());
+                        (self.mouse, input.click) = ((choices[k].0 + 8, choices[k].1 + 8), true);
                     }
                 }
-                "move" => mouse = (number(1), number(2)),
-                "wheel" => i.wheel = number(1),
-                "key" => i.keys |= 1 << number(1).clamp(0, 31),
-                "ctrl" => i.ctrl = true,
-                "hold" => i.held |= 1 << number(1).clamp(0, 31),
-                "type" => i.typed += &p[1..].join(","),
+                "move" => self.mouse = (number(1), number(2)),
+                "wheel" => input.wheel = number(1),
+                "key" => input.keys |= 1 << number(1).clamp(0, 31),
+                "ctrl" => input.ctrl = true,
+                "hold" => input.held |= 1 << number(1).clamp(0, 31),
+                "type" => input.typed += &p[1..].join(","),
                 "poke" => {
                     if !engine.poke(number(1), number(2), number(3)) {
                         return Err(format!("bad address in {action}"));
                     }
                 }
                 "dump" | "view" => after.push(action.clone()),
-                "right" => i.right = true,
-                "down" => i.keys |= softpal_core::engine::keys::DOWN,
-                "enter" => i.keys |= softpal_core::engine::keys::ENTER,
+                "right" => input.right = true,
+                "down" => input.keys |= softpal_core::engine::keys::DOWN,
+                "enter" => input.keys |= softpal_core::engine::keys::ENTER,
                 "screen" => engine.toggle_screen(number(1) != 0),
                 "press" => {
-                    mouse = (number(1), number(2));
-                    (down, i.click) = (true, true)
+                    self.mouse = (number(1), number(2));
+                    (self.down, input.click) = (true, true)
                 }
-                "release" => down = false,
+                "release" => self.down = false,
                 "skip" => engine.force_skip(),
                 "load" => println!("load {}: {}", number(1), engine.load(number(1))),
                 "save" => println!("save {}: {}", number(1), engine.save(number(1))),
                 _ => after.push(p[0].to_string()),
             }
         }
-        (i.mouse, i.mouse_down) = (mouse, down);
-        engine.trace = trace.is_some_and(|f| t >= f);
+        (input.mouse, input.mouse_down) = (self.mouse, self.down);
+        Ok(after)
+    }
+}
+
+/// Shows or stores what an action asks for.
+fn answer(
+    request: &str,
+    engine: &mut Engine,
+    now: u64,
+    frame: &[u32],
+    options: &mut Options,
+) -> Result<(), String> {
+    match request {
+        "shot" => {
+            std::fs::create_dir_all(&options.shots).map_err(|e| e.to_string())?;
+            write_png(&Path::new(&options.shots).join(format!("{now:08}.png")), frame)?;
+            if let (Some(g), Some((w, h))) = (&mut options.gpu, options.big) {
+                for (n, scaler) in [("bilinear", Scaler::Bilinear), ("fsr", Scaler::Fsr)] {
+                    write_png_of(
+                        &Path::new(&options.shots).join(format!("{now:08}-{n}.png")),
+                        &g.gpu.read(Some((w, h, scaler, SHARP)))?,
+                        (w, h),
+                    )?;
+                }
+            }
+        }
+        "status" => println!("{now:>8} {}", engine.status()),
+        "sprites" => engine.sprite_list().iter().for_each(|s| println!("{now:>8} {s}")),
+        "buttons" => engine.button_list().iter().for_each(|b| println!("{now:>8} {b}")),
+        v if v.starts_with("view,") => {
+            // The debug view as the player shows it, a page over the picture.
+            let p = v[5..].parse().map_err(|_| "bad view")?;
+            std::fs::create_dir_all(&options.shots).map_err(|e| e.to_string())?;
+            let mut view = (*engine.frame()).clone();
+            engine.draw_inspect(&mut view, p, 0);
+            write_png(
+                &Path::new(&options.shots).join(format!("{now:08}-{p}.png")),
+                &view.pixels(),
+            )?;
+        }
+        _ => match request.strip_prefix("dump,").and_then(|p| p.parse().ok()) {
+            Some(p) => engine.inspect(p).iter().for_each(|l| println!("{now:>8} {l}")),
+            None => return Err(format!("unknown action {request}")),
+        },
+    }
+    Ok(())
+}
+
+pub fn run(game: &str, args: &[String]) -> Result<(), String> {
+    let mut options = Options::parse(args)?;
+    let launched = Instant::now();
+    let mut engine = Engine::new(Path::new(game), Path::new(&options.save))?;
+    engine.debug = options.debug;
+    println!("startup {:.1} ms", launched.elapsed().as_secs_f64() * 1e3);
+    let mut frame = vec![0u32; (width() * height()) as usize];
+    let (mut player, mut ticks, mut draws) = (Player::default(), vec![], vec![]);
+    let (mut motion, mut before, mut moved) = (Motion::default(), engine.frame(), Moved::default());
+    let mut t = 0;
+    while t < options.ms && !engine.finished() {
+        let mut input = Input::default();
+        let after = player.act(&mut engine, t, &options.actions(t), &mut input)?;
+        engine.trace = options.trace.is_some_and(|from| t >= from);
         let started = Instant::now();
-        engine.tick(t, i);
+        engine.tick(t, input);
         ticks.push(started.elapsed().as_secs_f64() * 1e3);
         for event in std::mem::take(&mut engine.events) {
             if let Event::Pointer(x, y) = event {
-                mouse = (x, y)
+                player.mouse = (x, y)
             }
-            if events {
+            if options.events {
                 let line = format!("{event:?}");
                 println!("{t:>8} {}", line.chars().take(160).collect::<String>())
             }
         }
         // --lazy draws only what is captured: long logic runs do not need pixels.
-        if !lazy || after.iter().any(|a| a == "shot") {
+        if !options.lazy || after.iter().any(|a| a == "shot") {
             let c = Instant::now();
             engine.render(&mut frame);
             draws.push(c.elapsed().as_secs_f64() * 1e3);
-            if let Some(compare) = &mut gpu {
+            if let Some(compare) = &mut options.gpu {
                 compare.frame(t, &engine.frame(), &frame)?
             }
-            if between > 0 {
+            if options.between > 0 {
                 moved.step(
                     t,
                     &mut motion,
                     &std::mem::replace(&mut before, engine.frame()),
                     &engine.frame(),
-                    between,
-                    gpu.as_mut().map(|g| &mut g.gpu),
+                    options.between,
+                    options.gpu.as_mut().map(|g| &mut g.gpu),
                 )?
             }
-            if let Some(hashes) = &mut hash {
-                use std::io::Write;
+            if let Some(hashes) = &mut options.hashes {
                 let h = frame.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, p| {
                     (h ^ (*p & 0xff_ffff) as u64).wrapping_mul(0x100_0000_01b3)
                 });
@@ -213,38 +330,9 @@ pub fn run(game: &str, args: &[String]) -> Result<(), String> {
             }
         }
         for request in after {
-            match request.as_str() {
-                "shot" => {
-                    std::fs::create_dir_all(&shots).map_err(|e| e.to_string())?;
-                    write_png(&Path::new(&shots).join(format!("{t:08}.png")), &frame)?;
-                    if let (Some(g), Some((w, h))) = (&mut gpu, big) {
-                        for (n, scaler) in [("bilinear", Scaler::Bilinear), ("fsr", Scaler::Fsr)] {
-                            write_png_of(
-                                &Path::new(&shots).join(format!("{t:08}-{n}.png")),
-                                &g.gpu.read(Some((w, h, scaler, SHARP)))?,
-                                (w, h),
-                            )?;
-                        }
-                    }
-                }
-                "status" => println!("{t:>8} {}", engine.status()),
-                "sprites" => engine.sprite_list().iter().for_each(|s| println!("{t:>8} {s}")),
-                "buttons" => engine.button_list().iter().for_each(|b| println!("{t:>8} {b}")),
-                v if v.starts_with("view,") => {
-                    // The debug view as the player shows it, a page over the picture.
-                    let p = v[5..].parse().map_err(|_| "bad view")?;
-                    std::fs::create_dir_all(&shots).map_err(|e| e.to_string())?;
-                    let mut view = (*engine.frame()).clone();
-                    engine.draw_inspect(&mut view, p, 0);
-                    write_png(&Path::new(&shots).join(format!("{t:08}-{p}.png")), &view.pixels())?;
-                }
-                _ => match request.strip_prefix("dump,").and_then(|p| p.parse().ok()) {
-                    Some(p) => engine.inspect(p).iter().for_each(|l| println!("{t:>8} {l}")),
-                    None => return Err(format!("unknown action {request}")),
-                },
-            }
+            answer(&request, &mut engine, t, &frame, &mut options)?
         }
-        t += step;
+        t += options.step;
     }
     println!("end {t} ms: {}", engine.status());
     for (name, v) in [("tick", &mut ticks), ("render", &mut draws)] {
@@ -261,10 +349,10 @@ pub fn run(game: &str, args: &[String]) -> Result<(), String> {
             v.len()
         );
     }
-    if let Some(g) = &gpu {
+    if let Some(g) = &options.gpu {
         g.report()
     }
-    if between > 0 {
+    if options.between > 0 {
         moved.report()
     }
     for ((c, f), n) in &engine.unimplemented {

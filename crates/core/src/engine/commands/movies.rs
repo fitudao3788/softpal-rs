@@ -12,6 +12,7 @@ impl Engine {
                     self.state.block = Block::Movie
                 }
             }
+            // msp_set
             1 => {
                 let [file, i, x, y, z, looped, _, _] = self.args();
                 if !(0..128).contains(&i) {
@@ -27,12 +28,14 @@ impl Engine {
                     self.state.queue.push((i, true));
                 }
             }
+            // msp_wait
             3 => {
                 let [i] = self.args();
                 if self.movies.contains_key(&i) {
                     self.state.block = Block::Sprite(i)
                 }
             }
+            // msp_cls
             2 => {
                 let [i] = self.args();
                 let v: Vec<i32> = self
@@ -43,12 +46,14 @@ impl Engine {
                     .collect();
                 v.into_iter().for_each(|i| self.remove(i))
             }
+            // msp_lock, msp_unlock
             4 | 5 => {
                 let [i] = self.args();
                 if let Some(s) = self.state.sprites.get_mut(&i) {
                     s.locked = function == 4
                 }
             }
+            // msp_play
             6 => {
                 let [i, _] = self.args();
                 if let Some(m) = self.movies.get_mut(&i) {
@@ -56,6 +61,7 @@ impl Engine {
                     self.events.push(Event::MoviePause(false))
                 }
             }
+            // msp_stop
             7 => {
                 let [i] = self.args();
                 if let Some(m) = self.movies.get_mut(&i) {

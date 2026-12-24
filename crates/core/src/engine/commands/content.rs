@@ -16,6 +16,7 @@ impl Engine {
                 v.extend(self.name_bytes(s));
                 self.set_string(d, v)
             }
+            // strgetcf
             5 => {
                 let [s, off, len] = self.args();
                 let b = self.name_bytes(s);
@@ -27,6 +28,7 @@ impl Engine {
                 };
                 self.ret(v)
             }
+            // string
             6 => {
                 let _ = self.args::<1>();
                 let i = self.state.next_string;
@@ -42,6 +44,7 @@ impl Engine {
                 }
                 self.set_string(d, v)
             }
+            // file_exist
             8 => {
                 let [n] = self.args();
                 let found = self.file_exists(&self.name(n)) as i32;
@@ -74,6 +77,7 @@ impl Engine {
                 let v = a.iter().fold(0, |v, i| v | self.access(*i)) as i32;
                 self.ret(v)
             }
+            // entry, update_access
             0xd | 0xe | 0x28 => {
                 let [i] = self.args();
                 match function {
@@ -97,12 +101,14 @@ impl Engine {
                     self.set_string(d, s)
                 }
             }
+            // strlenf
             0x15 => {
                 let [s] = self.args();
                 let result = self.name_bytes(s).len() as i32;
                 self.ret(result)
             }
             0x1c | 0x1d => {}
+            // open_file
             0x1e => {
                 let [n] = self.args();
                 let v = self
@@ -140,12 +146,14 @@ impl Engine {
                 }
                 self.ret(ok as i32)
             }
+            // close_file
             0x20 => {
                 let [h] = self.args();
                 if let Some(f) = self.state.files.get_mut((h - 1).max(0) as usize) {
                     *f = None
                 }
             }
+            // set_file_pointer
             0x21 => {
                 let [h, off, whence] = self.args();
                 if let Some(csv) = self.file(h) {
@@ -157,6 +165,7 @@ impl Engine {
                         .max(0) as usize
                 }
             }
+            // file_string
             0x22 => {
                 let [h, r, dst] = self.args();
                 let v = self
@@ -165,6 +174,7 @@ impl Engine {
                     .unwrap_or_default();
                 self.set_string(dst, v)
             }
+            // set_last_process
             0x23 => {
                 let _ = self.args::<1>();
             }
@@ -187,7 +197,7 @@ impl Engine {
                 let v = self.debug as i32;
                 self.ret(v)
             }
-            // The original runs anything here. Only web pages are let through.
+            // app_exec: The original runs anything here. Only web pages are let through.
             1 => {
                 let [n] = self.args();
                 let file_name = sjis(&self.name_bytes(n));
@@ -199,12 +209,14 @@ impl Engine {
                     ))
                 }
             }
+            // is_playername
             2 => {
                 let v = self.ext.renamed as i32;
                 self.ret(v)
             }
             0x11 | 0x14 => self.ret(0),
             0x13 => self.ret((now / 10) as i32),
+            // player_name_set_begin
             0x16 => {
                 let [t, max, x, y, w, h, size] = self.args();
                 let text = sjis(&self.text(t));
@@ -217,6 +229,7 @@ impl Engine {
                 });
                 self.events.push(Event::TextInput(Some([x, y, w, h])));
             }
+            // player_name_set_end
             0x17 => {
                 if let Some(e) = &self.ext.entry
                     && e.checked
@@ -225,6 +238,7 @@ impl Engine {
                 }
                 self.close_entry()
             }
+            // player_name_set_check
             0x18 => {
                 let v = self.check_name() as i32;
                 self.ret(v)
@@ -234,11 +248,13 @@ impl Engine {
                     self.events.push(Event::TextInput(Some(e.rect)))
                 }
             }
+            // player_name_reset
             0x1a => {
                 if let Some(e) = &mut self.ext.entry {
                     e.text = sjis(&self.ext.player)
                 }
             }
+            // player_name_set_direct
             0x1b => {
                 let [t] = self.args();
                 let t = self.text(t);

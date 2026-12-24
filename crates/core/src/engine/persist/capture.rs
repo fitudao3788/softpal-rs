@@ -115,6 +115,47 @@ impl Engine {
         put_str(&mut save.text, fit(&self.state.save_text, 511));
         save.reserved = self.state.mosaic as u32;
         save.after = self.state.after.map_or(u32::MAX, |l| self.raw_label(l));
+        self.capture_script(&mut save, back);
+        self.capture_buttons(&mut save);
+        save.select[..4].copy_from_slice(&self.state.select);
+        save.select[1..4]
+            .iter_mut()
+            .for_each(|c| *c |= 0xff00_0000u32 as i32);
+        for (d, l) in save.select[4..].iter_mut().zip(self.state.select_proc) {
+            *d = if l == 0 { 0 } else { self.raw_label(l) as i32 }
+        }
+        if let Some((l, on)) = self.state.thread {
+            save.thread = [1, on as u32, 0, self.raw_label(l)]
+        }
+        self.capture_effects(&mut save);
+        self.capture_player(&mut save.player);
+
+        self.capture_sprites(&mut save);
+        self.capture_sound(&mut save);
+
+        save.history_count = self.history.len() as u32;
+        for (d, h) in save
+            .history
+            .chunks_exact_mut(save::HISTORY_ENTRY)
+            .zip(self.history.iter().rev())
+        {
+            put_str(&mut d[..255], fit(&h.name, 254));
+            put_str(&mut d[255..510], fit(&h.text, 254));
+            put_str(&mut d[510..], h.voice.as_bytes());
+        }
+
+        self.capture_window(&mut save);
+        save.action = self.state.action_cur as u32;
+        for (d, a) in save.actions.iter_mut().zip(&self.state.actions) {
+            if a.mode != 0 {
+                *d = Some(Self::capture_action(a, now))
+            }
+        }
+        save
+    }
+
+    /// Where the script is, with its variables and texts.
+    fn capture_script(&self, save: &mut SaveFile, back: usize) {
         let vm = &self.state.vm;
         save.pc = (vm.pc - back) as u32 * 4;
         save.globals.copy_from_slice(vm.globals());
@@ -132,7 +173,9 @@ impl Engine {
         (save.base, save.arg_top) = (vm.base(), vm.arg_top());
         save.args.copy_from_slice(vm.args());
         save.calls = vm.frames.iter().map(|c| c.pc as u32 * 4).collect();
+    }
 
+    fn capture_buttons(&mut self, save: &mut SaveFile) {
         for g in 0..4 {
             let src = self.state.groups[g].clone();
             if !src.active {
@@ -164,16 +207,10 @@ impl Engine {
                 );
             }
         }
-        save.select[..4].copy_from_slice(&self.state.select);
-        save.select[1..4]
-            .iter_mut()
-            .for_each(|c| *c |= 0xff00_0000u32 as i32);
-        for (d, l) in save.select[4..].iter_mut().zip(self.state.select_proc) {
-            *d = if l == 0 { 0 } else { self.raw_label(l) as i32 }
-        }
-        if let Some((l, on)) = self.state.thread {
-            save.thread = [1, on as u32, 0, self.raw_label(l)]
-        }
+    }
+
+    /// Shaking, weather and waves that go on until they are stopped.
+    fn capture_effects(&self, save: &mut SaveFile) {
         if let Some(s) = self.state.shake.as_ref().filter(|s| s.dur == -1) {
             save.effects[0] = Some([s.kind, s.amp, s.dur, 0])
         }
@@ -189,8 +226,9 @@ impl Engine {
             .as_ref()
             .filter(|r| r.1.end.is_none())
             .map(|r| r.0);
-        self.capture_player(&mut save.player);
+    }
 
+    fn capture_sprites(&mut self, save: &mut SaveFile) {
         save.faces = self.state.faces;
         for i in 0..64 {
             let Some(s) = self
@@ -240,19 +278,10 @@ impl Engine {
             }
             save.sprites[i as usize] = Some(saved);
         }
-        self.capture_sound(&mut save);
+    }
 
-        save.history_count = self.history.len() as u32;
-        for (d, h) in save
-            .history
-            .chunks_exact_mut(save::HISTORY_ENTRY)
-            .zip(self.history.iter().rev())
-        {
-            put_str(&mut d[..255], fit(&h.name, 254));
-            put_str(&mut d[255..510], fit(&h.text, 254));
-            put_str(&mut d[510..], h.voice.as_bytes());
-        }
-
+    /// The text box with its background and icons.
+    fn capture_window(&mut self, save: &mut SaveFile) {
         let text_box = self.state.text.clone();
         if text_box.ready {
             let w = &mut save.window;
@@ -288,13 +317,6 @@ impl Engine {
                 save.window.icons[i] = Some((self.image(&s, false), self.state.icon_ms[i] as u32));
             }
         }
-        save.action = self.state.action_cur as u32;
-        for (d, a) in save.actions.iter_mut().zip(&self.state.actions) {
-            if a.mode != 0 {
-                *d = Some(Self::capture_action(a, now))
-            }
-        }
-        save
     }
 
     pub(super) fn capture_action(action: &Action, now: u64) -> Vec<u8> {

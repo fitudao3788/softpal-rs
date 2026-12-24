@@ -84,8 +84,11 @@ pub struct Gpu {
     sent: [Vec<u8>; 3],
     /// For enlarging the canvas.
     canvas_bind: BindGroup,
-    trouble: Arc<Mutex<Option<String>>>,
+    trouble: Trouble,
 }
+
+/// The first thing that went wrong on the card.
+pub(crate) type Trouble = Arc<Mutex<Option<String>>>;
 
 impl Gpu {
     /// `wish` is the name of a card or a part of it; without one, or if it is not there, the `n`th card is used.
@@ -104,83 +107,11 @@ impl Gpu {
             return Err("使えるGPUがありません".into());
         }
         let adapter = all.swap_remove(at);
-        let max = adapter.limits().max_texture_dimension_2d;
-        if max < width().max(height()).max(ATLAS) {
-            return Err(format!("GPUが扱える画像の大きさ({max})が足りません"));
-        }
-        let limits = Limits {
-            max_texture_dimension_2d: max,
-            ..Limits::downlevel_webgl2_defaults()
-        }
-        .using_alignment(adapter.limits());
-        let (device, queue) = pollster::block_on(adapter.request_device(&DeviceDescriptor {
-            required_features: adapter.features() & Features::MAPPABLE_PRIMARY_BUFFERS,
-            required_limits: limits,
-            memory_hints: MemoryHints::MemoryUsage,
-            ..Default::default()
-        }))
-        .map_err(|e| e.to_string())?;
-        let trouble = Arc::new(Mutex::new(None));
-        let t = trouble.clone();
-        device.on_uncaptured_error(Arc::new(move |e: Error| {
-            t.lock().unwrap().get_or_insert(e.to_string());
-        }));
-        let t = trouble.clone();
-        device.set_device_lost_callback(move |r, m| {
-            if r != DeviceLostReason::Destroyed {
-                t.lock()
-                    .unwrap()
-                    .get_or_insert(format!("GPUとの接続が切れました: {m}"));
-            }
-        });
-
-        let tex = |binding| BindGroupLayoutEntry {
-            binding,
-            visibility: ShaderStages::FRAGMENT,
-            count: None,
-            ty: BindingType::Texture {
-                sample_type: TextureSampleType::Float { filterable: false },
-                view_dimension: TextureViewDimension::D2,
-                multisampled: false,
-            },
-        };
-        let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: None,
-            entries: &[
-                BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility: ShaderStages::VERTEX_FRAGMENT,
-                    count: None,
-                    ty: BindingType::Buffer {
-                        ty: BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: None,
-                    },
-                },
-                tex(1),
-                tex(2),
-            ],
-        });
+        let trouble = Trouble::default();
+        let (device, queue) = connect(&adapter, &trouble)?;
+        let layout = bind_layout(&device);
         let maker = Maker::new(&device, &layout);
-        let pipes = [Pipe::Straight(0), Pipe::Glyph]
-            .map(|p| (p, maker.scene(p)))
-            .into();
-        let (send, coming) = channel();
-        let m = maker.clone();
-        std::thread::spawn(move || {
-            for pipe in [
-                Pipe::Plain,
-                Pipe::Turned(0),
-                Pipe::Rule,
-                Pipe::Straight(2),
-                Pipe::Mosaic,
-                Pipe::Ripple,
-            ] {
-                if send.send((pipe, m.scene(pipe))).is_err() {
-                    return;
-                }
-            }
-        });
+        let (pipes, coming) = first_pipelines(&maker);
 
         let buffer = |size, usage| {
             device.create_buffer(&BufferDescriptor {

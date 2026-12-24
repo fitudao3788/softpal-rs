@@ -5,6 +5,7 @@ impl Engine {
     pub(super) fn effect_command(&mut self, function: u8) {
         let now = self.state.now;
         match function {
+            // effect_stop
             0 => {
                 let [m, fade] = self.args();
                 let fade = if self.skipping() { 0 } else { fade };
@@ -19,6 +20,7 @@ impl Engine {
                     ..s
                 });
             }
+            // shake
             1 => {
                 let [kind, amp, dur, _] = self.args();
                 if dur != -1 && (!self.effects() || self.skipping()) {
@@ -37,6 +39,7 @@ impl Engine {
                     }
                 }
             }
+            // flush
             2 => {
                 let [r, g, b, d] = self.args();
                 if !self.effects() || self.skipping() {
@@ -53,8 +56,11 @@ impl Engine {
                     skip: true,
                 };
             }
+            // snow
             3 => self.start_weather(false),
+            // sakura
             4 => self.start_weather(true),
+            // raster
             5 => {
                 let a = self.args();
                 self.state.raster = Some((
@@ -75,12 +81,14 @@ impl Engine {
     pub(super) fn raster_command(&mut self, function: u8) {
         let now = self.state.now;
         match function {
+            // fx_effect_cls
             0 => {
                 let [i] = self.args();
                 if let Some(s) = self.state.sprites.get_mut(&i) {
                     s.wave = None
                 }
             }
+            // fx_raster_stop
             1 => {
                 let [i, fade] = self.args();
                 let fade = if self.skipping() { 0 } else { fade.max(0) as u32 };
@@ -88,6 +96,7 @@ impl Engine {
                     w.end = Some((now, fade))
                 }
             }
+            // fx_effect_wait
             2 => {
                 let [i] = self.args();
                 let until = self
@@ -100,6 +109,7 @@ impl Engine {
                     self.state.block = Block::Time { until, skip: true }
                 }
             }
+            // fx_raster_start
             3 => {
                 let [i, x, y, ms] = self.args();
                 if let Some(s) = self.state.sprites.get_mut(&i) {

@@ -4,6 +4,7 @@ use super::*;
 impl Engine {
     pub(super) fn save_command(&mut self, function: u8) {
         match function {
+            // save
             0 => {
                 let [n, newest] = self.args();
                 if self.save(n) && newest != 0 {
@@ -11,10 +12,12 @@ impl Engine {
                 }
                 self.save_system()
             }
+            // load
             1 => {
                 let [n] = self.args();
                 self.load(n);
             }
+            // save_set_title
             2 => {
                 let [t] = self.args();
                 self.state.title = t
@@ -28,6 +31,7 @@ impl Engine {
                     }
                 }
             }
+            // save_set_thumbnail_size
             4 => {
                 let [w, h] = self.args();
                 self.state.thumb = (
@@ -35,6 +39,7 @@ impl Engine {
                     h.clamp(1, height() as i32) as u32,
                 )
             }
+            // thumbnail_set
             5 => {
                 let [i, n, x, y] = self.args();
                 let Some(f) = self.read_save(n) else { return };
@@ -43,6 +48,7 @@ impl Engine {
                     self.stamp(i, Source::Raw(w, h, f.thumb), x, y, w, h)
                 }
             }
+            // save_get_title, get_save_text
             6 | 0x10 => {
                 let [i, n, x, y] = self.args();
                 let Some(s) = self.read_save(n) else { return };
@@ -58,6 +64,7 @@ impl Engine {
                 };
                 self.label(i, text, x, y, (w, h))
             }
+            // save_set_font_size
             7 => {
                 let [v] = self.args();
                 self.state.save_font.0 = v
@@ -76,6 +83,7 @@ impl Engine {
                     }
                 }
             }
+            // is_save
             9 => {
                 let [n] = self.args();
                 let v = if n == -1 {
@@ -115,6 +123,7 @@ impl Engine {
                 );
                 self.state.save_font.0 = size
             }
+            // save_set_text_rect
             0xf => {
                 let [w, h] = self.args();
                 self.state.save_rect = (
@@ -122,61 +131,76 @@ impl Engine {
                     h.clamp(1, height() as i32) as u32,
                 )
             }
+            // get_new_savefile
             0x11 => {
                 let v = self.system.config[NEWEST];
                 self.ret(v)
             }
+            // save_set_text
             0x15 => {
                 let [t] = self.args();
                 self.state.save_text = self.expand(&self.text(t))
             }
+            // thumbnail_renew
             0x16 => self.thumb = Some(self.thumbnail()),
+            // save_set_font_color
             0x1b => {
                 let [fg, bk] = self.args();
                 (self.state.save_font.1, self.state.save_font.2) = (fg as u32 & 0xff_ffff, bk as u32)
             }
+            // delete_file
             0x1c => {
                 let [n] = self.args();
                 let v = self.delete_save(n) as i32;
                 self.ret(v)
             }
+            // move_file
             0x1d => {
                 let [a, b] = self.args();
                 let v = self.swap_saves(a, b) as i32;
                 self.ret(v)
             }
+            // copy_file
             0x1e => {
                 let [a, b] = self.args();
                 let v = self.copy_save(a, b) as i32;
                 self.ret(v)
             }
+            // save_lock
             0x20 => {
                 let [n, on] = self.args();
                 self.set_locked(n, on)
             }
+            // is_save_lock
             0x21 => {
                 let [n] = self.args();
                 let v = self.is_locked(n) as i32;
                 self.ret(v)
             }
+            // save_thumbnail_mosaic_set
             0xc => {
                 let [v] = self.args();
                 self.state.mosaic = v
             }
+            // set_load_after_process
             0x18 => {
                 let [l] = self.args();
                 self.state.after = (l != -1).then_some(l)
             }
             0x19 => self.save_system(),
+            // is_prev_data
             0x22 => {
                 let v = self.previous.is_some() as i32;
                 self.ret(v)
             }
+            // save_point_clear
             0x23 => (self.snapshot, self.previous) = (None, None),
+            // save_point_lock
             0x24 => {
                 let [v] = self.args();
                 self.state.no_save = v != 0
             }
+            // save_point
             0xb => {
                 let [n] = self.args();
                 if n == persist::PREVIOUS {
@@ -192,14 +216,17 @@ impl Engine {
                     .unwrap_or(0);
                 self.ret(v)
             }
+            // save_set_font_type
             0x17 => {
                 let [v] = self.args();
                 self.state.save_type = v
             }
+            // save_set_font_effect
             0x1a => {
                 let [v] = self.args();
                 self.state.save_effect = v
             }
+            // load_thumbnail
             0x1f => {
                 let [n] = self.args();
                 self.state.thumb_file = (n != NONE).then(|| self.name(n))

@@ -64,6 +64,34 @@ pub(super) fn quad(layer: &Quad) -> (Pipe, Inst) {
     )
 }
 
+/// The pictures that a run of quads is painted with.
+#[derive(PartialEq)]
+enum Textures {
+    None,
+    Atlas,
+    Held(usize),
+    Pair(usize, usize),
+}
+
+/// The quads of a picture, and the runs of them that are painted alike.
+#[derive(Default)]
+struct Batches {
+    quads: Vec<Inst>,
+    runs: Vec<(Pipe, Textures, u32)>,
+}
+
+impl Batches {
+    fn add(&mut self, pipe: Pipe, textures: Textures, quad: Inst) {
+        self.quads.push(quad);
+        match self.runs.last_mut() {
+            Some(run) if run.0 == pipe && run.1 == textures && pipe != Pipe::Ripple => run.2 += 1,
+            _ => self.runs.push((pipe, textures, 1)),
+        }
+    }
+}
+
+const UNUSED: [f32; 4] = [0.0; 4];
+
 impl Gpu {
     pub(super) fn need(&mut self, pipe: Pipe) {
         self.pipes.extend(self.coming.try_iter());
@@ -81,39 +109,29 @@ impl Gpu {
         self.clock += 1;
         self.tidy();
         self.glyphs(frame)?;
+        let batches = self.gather(frame)?;
+        let enc = self.paint(batches)?;
+        self.open = Some(enc);
+        self.check()
+    }
+
+    fn gather(&mut self, frame: &Frame) -> Result<Batches, String> {
         let (w, h) = (width() as f32, height() as f32);
         let all = [0.0, 0.0, w, h];
         let rgb = |c: u32, a: f32| [(c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32, a];
-        const O: [f32; 4] = [0.0; 4];
-        /// Texture of a run of quads.
-        #[derive(PartialEq)]
-        enum Tex {
-            None,
-            Atlas,
-            Held(usize),
-            Pair(usize, usize),
-        }
-        let mut list: Vec<Inst> = vec![];
-        let mut runs: Vec<(Pipe, Tex, u32)> = vec![];
-        let mut add = |p: Pipe, t: Tex, i: Inst| {
-            list.push(i);
-            match runs.last_mut() {
-                Some(r) if r.0 == p && r.1 == t && p != Pipe::Ripple => r.2 += 1,
-                _ => runs.push((p, t, 1)),
-            }
-        };
-        for l in &frame.layers {
-            match l {
+        let mut batches = Batches::default();
+        for layer in &frame.layers {
+            match layer {
                 Layer::Quad(q) => {
                     let (p, i) = quad(q);
-                    add(p, Tex::Held(self.surface(&q.surf)?), i)
+                    batches.add(p, Textures::Held(self.surface(&q.surf)?), i)
                 }
                 Layer::Text {
                     glyphs,
                     alpha,
                     reveal,
                 } => {
-                    let (b, c) = reveal.map_or((O, O), |r| {
+                    let (b, c) = reveal.map_or((UNUSED, UNUSED), |r| {
                         (
                             [r.step as f32, 1.0, 0.0, 0.0],
                             [r.x as f32, r.y as f32, r.width as f32, r.at as f32],
@@ -133,9 +151,9 @@ impl Gpu {
                             glyph.mask.w as f32,
                             glyph.mask.h as f32,
                         );
-                        add(
+                        batches.add(
                             Pipe::Glyph,
-                            Tex::Atlas,
+                            Textures::Atlas,
                             [
                                 [x, y, x + gw, y + gh],
                                 [u, v, u + gw, v + gh],
@@ -149,40 +167,54 @@ impl Gpu {
                 }
                 Layer::Box(r, c) => {
                     if r[2] > r[0] && r[3] > r[1] {
-                        add(
+                        batches.add(
                             Pipe::Plain,
-                            Tex::None,
-                            [r.map(|v| v as f32), O, O, O, rgb(*c, 1.0), O],
+                            Textures::None,
+                            [r.map(|v| v as f32), UNUSED, UNUSED, UNUSED, rgb(*c, 1.0), UNUSED],
                         )
                     }
                 }
-                Layer::Dim(n) => add(
+                Layer::Dim(n) => batches.add(
                     Pipe::Plain,
-                    Tex::None,
-                    [all, O, O, O, [0.0, 0.0, 0.0, 1.0 - 0.5f32.powi(*n as i32)], O],
+                    Textures::None,
+                    [
+                        all,
+                        UNUSED,
+                        UNUSED,
+                        UNUSED,
+                        [0.0, 0.0, 0.0, 1.0 - 0.5f32.powi(*n as i32)],
+                        UNUSED,
+                    ],
                 ),
-                Layer::Fill(c, t) => add(
+                Layer::Fill(c, t) => batches.add(
                     Pipe::Plain,
-                    Tex::None,
-                    [all, O, O, O, rgb(*c, strength(256 - t.min(&256))), O],
+                    Textures::None,
+                    [
+                        all,
+                        UNUSED,
+                        UNUSED,
+                        UNUSED,
+                        rgb(*c, strength(256 - t.min(&256))),
+                        UNUSED,
+                    ],
                 ),
-                Layer::Ripple(p) => add(
+                Layer::Ripple(p) => batches.add(
                     Pipe::Ripple,
-                    Tex::None,
-                    [all, O, [p[0], p[1], p[2], 0.0], O, O, O],
+                    Textures::None,
+                    [all, UNUSED, [p[0], p[1], p[2], 0.0], UNUSED, UNUSED, UNUSED],
                 ),
                 Layer::Fade(from, a) => {
                     let k = self.pixels(from)?;
-                    add(
+                    batches.add(
                         Pipe::Straight(0),
-                        Tex::Held(k),
+                        Textures::Held(k),
                         [
                             all,
                             all,
-                            O,
+                            UNUSED,
                             [0.0, 0.0, 0.0, 1.0],
                             [255.0, 255.0, 255.0, strength(*a) * 255.0],
-                            O,
+                            UNUSED,
                         ],
                     )
                 }
@@ -196,42 +228,61 @@ impl Gpu {
                     let k = self.pixels(from)?;
                     let r = |v: [i32; 4]| v.map(|v| v as f32);
                     if bw > 0 && bh > 0 {
-                        add(
+                        batches.add(
                             Pipe::Straight(0),
-                            Tex::Held(k),
+                            Textures::Held(k),
                             [
                                 r([x, x, x + bw, x + bh]),
                                 r([x, y, x + bw, y + bh]),
                                 r([x, x, 0, 0]),
                                 [0.0, 0.0, 0.0, 1.0],
                                 [255.0; 4],
-                                O,
+                                UNUSED,
                             ],
                         )
                     }
                 }
                 Layer::Mosaic(from, n) => {
                     let k = self.pixels(from)?;
-                    add(
+                    batches.add(
                         Pipe::Mosaic,
-                        Tex::Held(k),
-                        [all, O, [(*n).max(1) as f32, 0.0, 0.0, 0.0], O, O, O],
+                        Textures::Held(k),
+                        [
+                            all,
+                            UNUSED,
+                            [(*n).max(1) as f32, 0.0, 0.0, 0.0],
+                            UNUSED,
+                            UNUSED,
+                            UNUSED,
+                        ],
                     )
                 }
                 Layer::Rule(from, mask, th) => {
                     let k = (self.pixels(from)?, self.surface(mask)?);
-                    add(
+                    batches.add(
                         Pipe::Rule,
-                        Tex::Pair(k.0, k.1),
-                        [all, O, [(*th).min(255) as f32, 0.0, 0.0, 0.0], O, O, O],
+                        Textures::Pair(k.0, k.1),
+                        [
+                            all,
+                            UNUSED,
+                            [(*th).min(255) as f32, 0.0, 0.0, 0.0],
+                            UNUSED,
+                            UNUSED,
+                            UNUSED,
+                        ],
                     )
                 }
             }
         }
+        Ok(batches)
+    }
+
+    fn paint(&mut self, batches: Batches) -> Result<CommandEncoder, String> {
+        let Batches { quads, runs } = batches;
         for r in &runs {
             self.need(r.0)
         }
-        let bytes: Vec<u8> = list
+        let bytes: Vec<u8> = quads
             .iter()
             .flatten()
             .flatten()
@@ -243,7 +294,7 @@ impl Gpu {
         let pairs: Vec<Option<BindGroup>> = runs
             .iter()
             .map(|r| {
-                if let Tex::Pair(a, b) = r.1 {
+                if let Textures::Pair(a, b) = r.1 {
                     Some(bind(
                         &self.device,
                         &self.layout,
@@ -284,10 +335,10 @@ impl Gpu {
                 pass.set_bind_group(
                     0,
                     match t {
-                        Tex::None => &self.scratch_bind,
-                        Tex::Atlas => &self.atlas.bind,
-                        Tex::Held(k) => &self.held[k].bind,
-                        Tex::Pair(..) => pairs[i].as_ref().unwrap(),
+                        Textures::None => &self.scratch_bind,
+                        Textures::Atlas => &self.atlas.bind,
+                        Textures::Held(k) => &self.held[k].bind,
+                        Textures::Pair(..) => pairs[i].as_ref().unwrap(),
                     },
                     &[],
                 );
@@ -299,8 +350,7 @@ impl Gpu {
                 break;
             }
         }
-        self.open = Some(enc);
-        self.check()
+        Ok(enc)
     }
 
     /// Hands over what the picture is made of.
