@@ -17,3 +17,7 @@
   - GPU の負荷を比べるときは、Windows のプロセスごとの値を使わない。
 - リリースビルドの設定を `lto = "fat"`、`codegen-units = 1` に変更し、`softpal-player.exe` を 21.4 MB から 19.7 MB に縮小(動作の変更なし)。
   - `panic = "abort"` を加えると 16.5 MB になるが、音声などの別スレッドの異常でもゲーム全体が終了するため採用しない。
+- 保守が終了したライブラリを置き換え(動作の変更なし)。日時の `chrono` を `jiff` に、フォント解析の `ttf-parser` を `skrifa` に替え、`fontdb` を 0.24 に更新。
+  - 26 書体の全文字の画像と、1980〜2037 年の約 18 万の日時が、置き換え前と一致することを確認。
+  - `jiff` が Windows 用に持つ時刻帯のデータなどにより、`softpal-player.exe` は 19.7 MB から 20.2 MB に増加。
+  - `ttf-parser` は、Linux(Wayland)でウィンドウの題名を描くために `winit` が使う分だけ残る。Windows 版と macOS 版には入らない。

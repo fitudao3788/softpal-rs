@@ -25,7 +25,6 @@ impl Engine {
             3 => {
                 let [n, h, m, sec] = self.args();
                 if let Some(t) = self.save_time(n) {
-                    use chrono::Timelike;
                     for (d, v) in [(h, t.hour()), (m, t.minute()), (sec, t.second())] {
                         self.state.vm.array_set(d, v as i32)
                     }
@@ -72,12 +71,11 @@ impl Engine {
             8 => {
                 let [n, y, m, d, w] = self.args();
                 if let Some(date) = self.save_time(n) {
-                    use chrono::Datelike;
                     for (slot, v) in [
-                        (y, date.year()),
+                        (y, date.year() as i32),
                         (m, date.month() as i32),
                         (d, date.day() as i32),
-                        (w, date.weekday().num_days_from_sunday() as i32),
+                        (w, date.weekday().to_sunday_zero_offset() as i32),
                     ] {
                         self.state.vm.array_set(slot, v)
                     }
@@ -97,10 +95,10 @@ impl Engine {
                 let [i, n, x, y, kind] = self.args();
                 let Some(t) = self.save_time(n) else { return };
                 let shown = match (function, kind) {
-                    (0xd, 0) => t.format("%H:%M:%S"),
-                    (0xd, _) => t.format("%H:%M"),
-                    (_, 0) => t.format("%Y/%m/%d"),
-                    _ => t.format("%Y/%m/%d %a"),
+                    (0xd, 0) => t.strftime("%H:%M:%S"),
+                    (0xd, _) => t.strftime("%H:%M"),
+                    (_, 0) => t.strftime("%Y/%m/%d"),
+                    _ => t.strftime("%Y/%m/%d %a"),
                 }
                 .to_string();
                 // The bundled font has wide digits. Where it stands in for a system font, which has narrow ones, make up for that.

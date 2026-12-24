@@ -117,14 +117,10 @@ impl Engine {
         SaveFile::parse(&std::fs::read(self.save_path(slot)).ok()?)
     }
 
-    pub(super) fn save_time(&self, slot: i32) -> Option<chrono::DateTime<chrono::Local>> {
-        Some(
-            std::fs::metadata(self.save_path(slot))
-                .ok()?
-                .modified()
-                .ok()?
-                .into(),
-        )
+    /// When a save was written, in local time.
+    pub(super) fn save_time(&self, slot: i32) -> Option<jiff::ZonedDateTime> {
+        let written = std::fs::metadata(self.save_path(slot)).ok()?.modified().ok()?;
+        jiff::ZonedDateTime::try_from(written).ok()
     }
 
     pub(super) fn is_locked(&self, slot: i32) -> bool {

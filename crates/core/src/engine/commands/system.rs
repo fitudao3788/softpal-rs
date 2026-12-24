@@ -178,10 +178,9 @@ impl Engine {
                 self.ret(v)
             }
             0xd => {
-                use chrono::Datelike;
-                let (at, t) = (self.args::<3>(), chrono::Local::now());
-                for (d, v) in at.into_iter().zip([t.year(), t.month() as i32, t.day() as i32]) {
-                    self.state.vm.array_set(d, v)
+                let (at, t) = (self.args::<3>(), jiff::ZonedDateTime::now());
+                for (d, v) in at.into_iter().zip([t.year(), t.month().into(), t.day().into()]) {
+                    self.state.vm.array_set(d, v.into())
                 }
             }
             // load_font

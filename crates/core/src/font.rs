@@ -2,6 +2,10 @@
 //! GLYPHMETRICS + 65-level coverage) or asks for one of four Windows fonts, for which the closest
 //! installed one is rasterised in the same shape.
 use crate::pac::{Assets, u32_at};
+use skrifa::{
+    DrawMemory, PathSink,
+    font::glyph::outline::{ControlBoundsSink, DrawOptions, PathContourStart},
+};
 use std::{
     collections::HashMap,
     ops::Deref,
@@ -252,8 +256,7 @@ struct Raster {
 }
 /// An installed font file.
 pub struct Outline {
-    data: Vec<u8>,
-    index: u32,
+    font: skrifa::Font,
     kind: usize,
     glyphs: Mutex<HashMap<u16, Option<Raster>>>,
 }
@@ -312,11 +315,10 @@ fn outline(kind: usize) -> Option<&'static Outline> {
                     families: &[fontdb::Family::Name(n)],
                     ..Default::default()
                 })?;
-                let (data, index) = db.with_face_data(id, |d, i| (d.to_vec(), i))?;
-                ttf_parser::Face::parse(&data, index).ok()?.glyph_index('あ')?;
+                let font = db.with_face_data(id, |d, i| skrifa::Font::new(d.to_vec(), i))??;
+                font.charmap().map_unicode('あ')?;
                 Some(Outline {
-                    data,
-                    index,
+                    font,
                     kind,
                     glyphs: Mutex::default(),
                 })
@@ -343,7 +345,7 @@ impl Pen {
         ab_glyph_rasterizer::point(x * self.scale_x - self.origin_x, self.origin_y - y * self.scale_y)
     }
 }
-impl ttf_parser::OutlineBuilder for Pen {
+impl PathSink for Pen {
     fn move_to(&mut self, x: f32, y: f32) {
         self.at = self.p(x, y);
         self.first = self.at
@@ -384,30 +386,29 @@ impl Outline {
         })
     }
     fn raster(&self, code: u16) -> Option<Raster> {
-        let face = ttf_parser::Face::parse(&self.data, self.index).ok()?;
         let b = code.to_be_bytes();
         let c = encoding_rs::SHIFT_JIS
             .decode_without_bom_handling(if code > 0xff { &b } else { &b[1..] })
             .0
             .chars()
             .next()?;
-        let id = face.glyph_index(c)?;
-        let scale = EM as f32 / face.units_per_em() as f32;
+        let id = self.font.charmap().map_unicode(c)?;
+        let units = self.font.units_per_em() as f32;
+        let scale = EM as f32 / units;
         // The original asks for an average width of half the height, which widens the proportional fonts.
-        let average = face
-            .raw_face()
-            .table(ttf_parser::Tag::from_bytes(b"OS/2"))
-            .and_then(|t| Some(i16::from_be_bytes(t.get(2..4)?.try_into().ok()?)))
-            .filter(|w| *w > 0);
+        let average = self
+            .font
+            .metrics()
+            .average_char_width
+            .map(|w| w.to_f32())
+            .filter(|w| *w > 0.0);
         let wide = if self.kind >= 2 {
-            average.map_or(1.0, |w| {
-                (face.units_per_em() as f32 / 2.0 / w as f32).clamp(1.0, 1.25)
-            })
+            average.map_or(1.0, |w| (units / 2.0 / w).clamp(1.0, 1.25))
         } else {
             1.0
         };
         let sx = scale * wide;
-        let natural = face.glyph_hor_advance(id)? as f32 * sx;
+        let natural = self.font.glyph_metrics().h_advance(id) * sx;
         // Types 0 and 1 are fixed pitch, whatever font stands in for them.
         let advance = if self.kind < 2 {
             if code > 0xff { EM } else { EM / 2 }
@@ -419,7 +420,19 @@ impl Outline {
         } else {
             0.0
         };
-        let Some(bb) = face.glyph_bounding_box(id) else {
+        let glyph = self.font.outline_glyphs().get(id)?;
+        let options = DrawOptions {
+            contour_start: PathContourStart::ScanForward,
+            ..Default::default()
+        };
+        let draw = |to: &mut dyn PathSink| glyph.draw(&options, DrawMemory::Scratch, to).ok();
+        let mut bounds = ControlBoundsSink::new();
+        draw(&mut bounds)?;
+        // The space of some fonts is a single point.
+        let area = bounds
+            .bounding_box()
+            .filter(|b| b.x_min < b.x_max && b.y_min < b.y_max);
+        let Some(bb) = area else {
             return Some(Raster {
                 w: 0,
                 h: 0,
@@ -429,11 +442,8 @@ impl Outline {
                 bits: Arc::new([]),
             });
         };
-        let (x0, x1) = ((bb.x_min as f32 * sx).floor(), (bb.x_max as f32 * sx).ceil());
-        let (y0, y1) = (
-            (bb.y_min as f32 * scale).floor(),
-            (bb.y_max as f32 * scale).ceil(),
-        );
+        let (x0, x1) = ((bb.x_min * sx).floor(), (bb.x_max * sx).ceil());
+        let (y0, y1) = ((bb.y_min * scale).floor(), (bb.y_max * scale).ceil());
         // Mincho is requested bold, which Windows does by drawing it twice.
         let bold = if self.kind == 1 { 2 } else { 0 };
         let (w, h) = ((x1 - x0) as usize + 1, (y1 - y0) as usize + 1);
@@ -450,7 +460,7 @@ impl Outline {
             at: zero,
             first: zero,
         };
-        face.outline_glyph(id, &mut pen)?;
+        draw(&mut pen)?;
         let mut alpha = vec![0u8; (w + bold) * h];
         pen.raster.for_each_pixel_2d(|x, y, v| {
             for s in 0..=bold {
