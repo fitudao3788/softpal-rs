@@ -22,4 +22,4 @@
   - `jiff` が Windows 用に持つ時刻帯のデータなどにより、`softpal-player.exe` は 19.7 MB から 20.2 MB に増加。
   - `ttf-parser` は、Linux(Wayland)でウィンドウの題名を描くために `winit` が使う分だけ残る。Windows 版と macOS 版には入らない。
 - ライセンスを MIT から Apache License 2.0 に変更し、`LICENSE` を追加。
-- README から使い方の詳細(起動オプション、設定、セーブデータ、原作との違い)を `docs/usage.md` に分割。セーブデータの説明を今の保存先に合わせて修正。
+- README を概要とビルド方法に絞り、詳細を `docs` に分割(使い方 `usage.md`、他のゲームとデバッグ `debugging.md`、構成と検証 `development.md`)。セーブデータの説明を今の保存先に合わせて修正。

@@ -18,7 +18,7 @@
 | `--scale <bilinear\|fsr>` | 拡大方式 |
 | `--fps <auto\|60 以上の数>` | フレームレートの上限 |
 | `--vsync <on\|off>` | 垂直同期 |
-| `--debug` | デバッグ機能を有効にする([README](../README.md#デバッグ)) |
+| `--debug` | デバッグ機能を有効にする([デバッグ表示](debugging.md#デバッグ表示)) |
 
 ## 設定
 
