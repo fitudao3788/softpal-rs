@@ -1,0 +1,9 @@
+[package]
+name = "softpal-gpu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+[dependencies]
+softpal-core = { path = "../core" }
+wgpu = { version = "31", default-features = false, features = ["std", "dx12", "metal", "vulkan", "gles", "wgsl"] }
+pollster = "0.4"

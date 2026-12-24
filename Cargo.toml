@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/gpu", "crates/player", "crates/tools"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[profile.dev]
+opt-level = 1
+[profile.release]
+lto = "thin"
+codegen-units = 4

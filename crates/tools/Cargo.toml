@@ -1,0 +1,15 @@
+[package]
+name = "softpal-tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "softpal"
+path = "src/main.rs"
+
+[dependencies]
+softpal-core = { path = "../core" }
+softpal-gpu = { path = "../gpu" }
+rayon = "1"
+png = "0.18"

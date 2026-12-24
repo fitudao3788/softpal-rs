@@ -1,0 +1,16 @@
+[package]
+name = "softpal-player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+softpal-core = { path = "../core" }
+softpal-gpu = { path = "../gpu" }
+rayon = "1"
+winit = "0.30"
+softbuffer = "0.4"
+kira = { version = "0.12", default-features = false, features = ["cpal", "ogg", "vorbis", "mp2"] }
+egui = { version = "0.38", default-features = false }
+egui-winit = { version = "0.38", default-features = false, features = ["x11", "wayland"] }
+rfd = "0.18"
