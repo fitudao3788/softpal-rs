@@ -5,12 +5,11 @@
     target/release/softpal check <ゲームのフォルダー>
 
 スクリプトが使う命令を一覧にし、知らない命令に `!!` を付けます。実行中に知らない命令が来た場合は無視して続け、デバッグ表示の「状態」に出します。
-`Sv20` 以外の版のスクリプトは警告を出して読み込みを試みます。
+`Sv20` 以外の版のスクリプトは、警告を出して読み込みを試みます。
 
 ## デバッグ表示
 
 `softpal-player` に `--debug` を付けると、スクリプト側のデバッグ命令(出力、タイトルバーへの表示など)が有効になり、次のキーが使えます。
-これらのキーはゲームには渡りません。
 
 | キー | 動作 |
 |---|---|
@@ -23,6 +22,6 @@
 ## 逆アセンブルと状態の表示
 
     target/release/softpal dis <dir> [開始:終了]          逆アセンブル(単位は 4 バイト)
-    target/release/softpal run <dir> --do 5000:dump,0     指定時刻の状態を表示(番号は 0 から)
-    target/release/softpal run <dir> --do 60000:resume     その場で終了し、続きから再開したことにする
-    target/release/softpal run <dir> --do 5000:poke,1,10,3  メモリを書き換える(1 ユーザー、2 システム、5 一時)
+    target/release/softpal run <dir> --do 5000:dump,0        指定時刻の状態を表示(番号は 0 から)
+    target/release/softpal run <dir> --do 60000:resume       その場で終了し、続きから再開したことにする
+    target/release/softpal run <dir> --do 5000:poke,1,10,3   メモリを書き換える(1 ユーザー、2 システム、5 一時)
