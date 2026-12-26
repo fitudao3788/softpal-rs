@@ -2,6 +2,7 @@
 use crate::save::{SaveFile, SystemFile};
 use crate::{
     anim::{Anim, Offset, ease},
+    code,
     font::{Flow, layout},
     movie::{Movie, MovieInput},
     pac::{Assets, u32_at},
@@ -386,6 +387,13 @@ impl Engine {
         (state.font_size, state.font_type, state.font_effect) = look;
         state.text.size = look.0;
         state.vm.work_mem_mut().copy_from_slice(&system.work);
+        let listed = SYSCALLS.iter().map(|&(c, f, n, s)| ((c, f), (n as usize, s)));
+        let unlisted = code::unlisted_arguments(&tables.code);
+        let names = unlisted
+            .into_iter()
+            .map(|(command, n)| (command, (n, "?")))
+            .chain(listed)
+            .collect();
         let mut engine = Self {
             assets,
             tables,
@@ -408,10 +416,7 @@ impl Engine {
             input: Input::default(),
             save_dir,
             ini,
-            names: SYSCALLS
-                .iter()
-                .map(|&(c, f, n, s)| ((c, f), (n as usize, s)))
-                .collect(),
+            names,
             skip: false,
             auto: false,
             last: Default::default(),

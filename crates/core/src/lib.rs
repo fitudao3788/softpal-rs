@@ -1,5 +1,6 @@
 //! Platform-independent reimplementation of the SOFTPAL "Sv20" ADV runtime.
 pub mod anim;
+pub mod code;
 pub mod crypt;
 pub mod cursor;
 pub mod engine;

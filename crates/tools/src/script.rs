@@ -1,5 +1,6 @@
 //! Static views of a script: which commands a game needs, and a disassembly.
 use softpal_core::{
+    code::{self, walk},
     pac::Assets,
     syscalls::SYSCALLS,
     tables::{Tables, sjis},
@@ -13,28 +14,6 @@ const OPS: [&str; 0x22] = [
     "lt", "gt", "lor", "land", "not", "end", "nop", "sys", "ret", "restart", "mod", "shl", "shr", "neg",
     "pop", "push", "args", "unargs",
 ];
-/// Words behind each instruction.
-fn operands(op: u32) -> usize {
-    match op {
-        0x01..=0x08 | 0x0a | 0x0c..=0x13 | 0x17 | 0x1a..=0x1c => 2,
-        0x15 | 0x16 | 0x18 | 0x19 => 0,
-        _ => 1,
-    }
-}
-/// Calls `f` with the position, the operation and its operands; `None` marks words that are no code.
-fn walk(code: &[u32], from: usize, to: usize, mut f: impl FnMut(usize, Option<u32>, &[u32])) {
-    let mut i = from.max(3);
-    while i < to.min(code.len()) {
-        let op = code[i].wrapping_sub(0x1_0000);
-        let args = if (1..0x22).contains(&op) {
-            code.get(i + 1..i + 1 + operands(op))
-        } else {
-            None
-        };
-        f(i, args.map(|_| op), args.unwrap_or(&[]));
-        i += 1 + args.map_or(0, <[u32]>::len);
-    }
-}
 fn known(c: u8, f: u8) -> Option<(u8, &'static str)> {
     SYSCALLS
         .iter()
@@ -65,13 +44,17 @@ pub fn check(dir: &Path) -> R {
         tables.code.len()
     );
     let mut bad = 0;
+    let unlisted = code::unlisted_arguments(&tables.code);
     for ((c, f), (n, at)) in &uses {
         // The screen update has no entry in the command table.
         let command = known(*c, *f).or((*c == 0xff).then_some((0, "flush")));
         println!(
             "{} {c:>2x}:{f:<2x} {:28} x{n:<6} first at {at}",
             if command.is_some() { "  " } else { "!!" },
-            command.map_or("?", |k| k.1)
+            command.map_or_else(
+                || format!("? ({} arguments, ignored)", unlisted[&(*c, *f)]),
+                |k| k.1.to_string()
+            )
         );
         bad += command.is_none() as u32;
     }
